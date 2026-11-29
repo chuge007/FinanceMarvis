@@ -1,3 +1,8 @@
+/**
+ * 教学示例常量：本文件中的 mock* 数据均为写死的演示值，不得用于真实决策。
+ * 页面引用时必须通过 SourceBadge kind='demo' 或 DemoBanner 明确标注。
+ * 新功能禁止从本文件取数。
+ */
 import type { RiskIndicator, CreditRateIndicator, VolatilitySnapshot, BullBearForces, InstitutionView, NewsItem } from '../types/macro';
 import type { Strategy, Candidate, ExecutionRule } from '../types/strategy';
 import type { SectorFlowData, CumulativeFlowPoint, OrderTick, DepthData } from '../types/fundflow';

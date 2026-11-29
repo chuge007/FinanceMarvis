@@ -15,9 +15,15 @@ import {
   type Capability,
   type CapabilityStatus,
 } from '../../core/data/projectCapabilities.generated';
+import {
+  TAXONOMY_DOMAINS,
+  TAXONOMY_GENERATED_AT,
+  TAXONOMY_ITEM_COUNT,
+  TAXONOMY_PROJECT_COUNT,
+} from '../../core/data/financialTaxonomy.generated';
 
 type ViewMode = 'trader' | 'pm';
-type Tab = 'projects' | 'capabilities' | 'arbiter' | 'gaps';
+type Tab = 'projects' | 'capabilities' | 'taxonomy' | 'arbiter' | 'gaps';
 
 const STATUS_LABEL: Record<CapabilityStatus, string> = {
   live: '已接入',
@@ -89,6 +95,18 @@ export const UniversePage = memo(function UniversePage() {
   const [trialMissing, setTrialMissing] = useState<string[]>([]);
   const [trialBusy, setTrialBusy] = useState(false);
 
+  const [taxonomy, setTaxonomy] = useState<{
+    domains: Array<{ id: string; label: string; hint: string }>;
+    projects: Array<{
+      id: string; label: string; group: string; domains: string[];
+      access: string; role: string; note: string;
+      items: Array<{ name: string; detail: string; domain: string; access: string; role: string }>;
+    }>;
+  } | null>(null);
+  const [taxDomain, setTaxDomain] = useState('');
+  const [taxProject, setTaxProject] = useState('');
+  const [taxQuery, setTaxQuery] = useState('');
+
   const CALLABLE_PROJECTS = new Set(['akshare', 'efinance', 'yahooquery', 'adata']);
 
   async function runTrial() {
@@ -130,6 +148,10 @@ export const UniversePage = memo(function UniversePage() {
         if (alive) setCaps(j.capabilities ?? []);
       })
       .catch((e: Error) => { if (alive) setLoadError(e.message); });
+    fetch('/data/financial-taxonomy.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((j) => { if (alive) setTaxonomy(j); })
+      .catch(() => { if (alive) setTaxonomy(null); });
     return () => { alive = false; };
   }, []);
 
@@ -154,6 +176,20 @@ export const UniversePage = memo(function UniversePage() {
     return m;
   }, [caps]);
 
+  const taxRows = useMemo(() => {
+    const q = taxQuery.trim().toLowerCase();
+    const rows: Array<{ key: string; domain: string; projectId: string; project: string; group: string; access: string; role: string; name: string; detail: string; note: string }> = [];
+    for (const p of taxonomy?.projects ?? []) {
+      if (taxProject && p.id !== taxProject) continue;
+      for (const it of p.items) {
+        if (taxDomain && it.domain !== taxDomain) continue;
+        if (q && !`${it.name} ${it.detail} ${p.label} ${p.group}`.toLowerCase().includes(q)) continue;
+        rows.push({ key: `${p.id}:${it.name}`, domain: it.domain, projectId: p.id, project: p.label, group: p.group, access: it.access, role: it.role, name: it.name, detail: it.detail, note: p.note });
+      }
+    }
+    return rows;
+  }, [taxonomy, taxDomain, taxProject, taxQuery]);
+
   const gaps = useMemo(() => [
     { label: '需 Key 才能取数', count: statusCounts.get('key-required') ?? 0, hint: '在「设置」填入 Tushare / FMP 等 Key 后自动注册对应链路' },
     { label: '需 Python 3.11+ 与依赖库', count: statusCounts.get('python-required') ?? 0, hint: 'py -3.11 -m pip install -r sidecar\\requirements-data.txt，或设 MARVIS_PYTHON' },
@@ -171,9 +207,9 @@ export const UniversePage = memo(function UniversePage() {
     <div className="space-y-3 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-[1.0625rem] font-bold text-[#d8dce6]">全景 · 26 个开源项目的全部功能与数据</h2>
+          <h2 className="text-[1.0625rem] font-bold text-[#d8dce6]">全景 · 开源项目的全部功能与数据</h2>
           <p className="mt-1 text-[0.8125rem] text-[#636878]">
-            能力 {CAPABILITIES_TOTAL.toLocaleString()} 条 · 项目 {PROJECT_META.length} 个 · 已克隆 {PROJECT_META.filter((p) => p.cloned).length} 个 · 清单生成于 {CAPABILITIES_GENERATED_AT.slice(0, 16).replace('T', ' ')}
+            能力 {CAPABILITIES_TOTAL.toLocaleString()} 条 · 登记项目 {PROJECT_META.length} 个 · 已克隆 {PROJECT_META.filter((p) => p.cloned).length} 个 · 数据品类 {TAXONOMY_ITEM_COUNT.toLocaleString()} 项 / {TAXONOMY_PROJECT_COUNT} 项目 · 清单生成于 {CAPABILITIES_GENERATED_AT.slice(0, 16).replace('T', ' ')} · 品类更新于 {TAXONOMY_GENERATED_AT.slice(0, 16).replace('T', ' ')}
           </p>
         </div>
         <div className="flex rounded border border-[#1a1d26] bg-[#0f1118] p-0.5">
@@ -190,7 +226,7 @@ export const UniversePage = memo(function UniversePage() {
       </div>
 
       <div className="flex flex-wrap gap-1 border-b border-[#1a1d26]">
-        {([['projects', '项目矩阵'], ['capabilities', '能力目录'], ['arbiter', '去重裁决'], ['gaps', '缺口看板']] as [Tab, string][]).map(([id, label]) => (
+        {([['projects', '项目矩阵'], ['capabilities', '能力目录'], ['taxonomy', '数据品类'], ['arbiter', '去重裁决'], ['gaps', '缺口看板']] as [Tab, string][]).map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -348,6 +384,79 @@ export const UniversePage = memo(function UniversePage() {
                 </div>
               )}
               {trialResult && <pre className="mt-2 max-h-64 overflow-auto rounded border border-[#1a1d26] bg-[#0a0c11] p-2 text-[0.75rem] leading-relaxed text-[#b0b5c0]">{trialResult}</pre>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'taxonomy' && (
+        <div className="space-y-2">
+          <div className="rounded-[5px] border border-[#1a1d26] bg-[#0f1118] p-2">
+            <p className="text-[0.75rem] text-[#636878]">
+              按 9 大数据资产域分门别类列出各项目「能获取什么」。这是能力地图，不代表运行时已接入；可用性以「能力目录 / 源健康」为准。
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {TAXONOMY_DOMAINS.map((d) => (
+                <button
+                  key={d.id}
+                  onClick={() => { setTaxDomain(taxDomain === d.id ? '' : d.id); }}
+                  className={`rounded border px-2 py-1 text-[0.75rem] ${taxDomain === d.id ? 'border-[#4080ff] bg-[rgba(64,120,255,0.14)] text-[#8fb0ff]' : 'border-[#232734] text-[#787e8e] hover:text-[#b0b5c0]'}`}
+                >
+                  {d.label}
+                </button>
+              ))}
+              {taxDomain && <button onClick={() => setTaxDomain('')} className="px-2 py-1 text-[0.75rem] text-[#8fb0ff] hover:underline">清除域</button>}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-[5px] border border-[#1a1d26] bg-[#0f1118] p-2">
+            <input
+              value={taxQuery}
+              onChange={(e) => setTaxQuery(e.target.value)}
+              placeholder="搜索数据项 / 项目 / 说明"
+              className="min-w-[14rem] flex-1 rounded border border-[#232734] bg-[#0a0c11] px-2 py-1.5 text-[0.8125rem] text-[#d8dce6] outline-none placeholder:text-[#4d5364]"
+            />
+            <select value={taxProject} onChange={(e) => setTaxProject(e.target.value)} className="rounded border border-[#232734] bg-[#0a0c11] px-2 py-1.5 text-[0.8125rem] text-[#b0b5c0]">
+              <option value="">全部项目</option>
+              {(taxonomy?.projects ?? []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <span className="text-[0.8125rem] text-[#636878]">命中 {taxRows.length.toLocaleString()} / {TAXONOMY_ITEM_COUNT.toLocaleString()} 项</span>
+          </div>
+
+          {taxonomy === null ? (
+            <div className="rounded-[5px] border border-[#1a1d26] bg-[#0f1118] p-3 text-[0.8125rem] text-[#4d5364]">
+              数据品类目录加载失败，请先执行 <code>node scripts/gen-financial-taxonomy.mjs</code>。
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-[5px] border border-[#1a1d26] bg-[#0f1118]">
+              <table className="w-full min-w-[64rem] border-collapse text-[0.8125rem]">
+                <thead>
+                  <tr className="border-b border-[#1a1d26] text-left text-[#787e8e]">
+                    <th className="px-2 py-2">数据域</th><th className="px-2 py-2">数据项</th><th className="px-2 py-2">项目</th>
+                    <th className="px-2 py-2">分组</th><th className="px-2 py-2">获取条件</th><th className="px-2 py-2">角色</th>
+                    <th className="px-2 py-2">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {taxRows.slice(0, 200).map((r) => (
+                    <tr key={r.key} className="border-b border-[#151821] last:border-b-0 hover:bg-[rgba(255,255,255,0.02)]">
+                      <td className="whitespace-nowrap px-2 py-1.5 text-[#8fb0ff]">{TAXONOMY_DOMAINS.find((d) => d.id === r.domain)?.label ?? r.domain}</td>
+                      <td className="px-2 py-1.5">
+                        <span className="text-[#d8dce6]">{r.name}</span>
+                        <span className="mt-0.5 block text-[0.75rem] text-[#636878]">{r.detail}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-[#8b91a1]">{r.project}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-[#636878]">{r.group}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-[#f5b45a]">{r.access}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-[#8b91a1]">{r.role}</td>
+                      <td className="px-2 py-1.5 text-[#4d5364]">{r.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {taxRows.length > 200 && (
+                <div className="px-2 py-2 text-[0.75rem] text-[#636878]">仅显示前 200 项，请用筛选缩小范围（共 {taxRows.length.toLocaleString()} 项）</div>
+              )}
             </div>
           )}
         </div>

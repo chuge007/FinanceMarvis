@@ -9,7 +9,7 @@
  */
 
 const DB_NAME = 'StrategyLabDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface QuoteRecord {
   symbol: string;
@@ -29,6 +29,31 @@ export interface PositionRecord {
   market: 'CN' | 'US' | 'CRYPTO';
   createdAt: number;
   updatedAt: number;
+  assetClass?: 'stock' | 'option' | 'future' | 'etf';
+  source?: 'manual' | 'broker-readonly';
+  asOf?: string;
+  targetWeight?: number;
+  currency?: string;
+  option?: { type: 'call' | 'put'; strike: number; expiry: string; contracts: number };
+}
+
+export interface EtfFlowRecord {
+  id: string;
+  date: string;
+  symbol: string;
+  name: string;
+  netFlow: number;
+  unit: string;
+  sourceUrl: string;
+  importedAt: number;
+}
+
+export interface AdviceHistoryRecord {
+  id: string;
+  adviceId: string;
+  createdAt: string;
+  signalIds: string[];
+  outcome: 'hit' | 'miss' | 'pending';
 }
 
 export interface TradeRecord {
@@ -128,7 +153,22 @@ class IndexedDBService {
           alertStore.createIndex('triggered', 'triggered', { unique: false });
         }
 
-        console.log('[IndexedDB] Database schema created');
+        // ETF 净流入（用户手动导入，不反推）
+        if (!db.objectStoreNames.contains('etfFlows')) {
+          const etfStore = db.createObjectStore('etfFlows', { keyPath: 'id' });
+          etfStore.createIndex('symbol', 'symbol', { unique: false });
+          etfStore.createIndex('date', 'date', { unique: false });
+        }
+
+        // 建议历史留痕
+        if (!db.objectStoreNames.contains('adviceHistory')) {
+          const adviceStore = db.createObjectStore('adviceHistory', { keyPath: 'id' });
+          adviceStore.createIndex('createdAt', 'createdAt', { unique: false });
+        }
+
+        // v1 → v2：持仓表新增字段是可选的，旧记录缺省值在 usePortfolioStore 中补齐，
+        // 不做破坏性迁移，历史数据原样保留。
+        console.log('[IndexedDB] Database schema created/upgraded to v2');
       };
     });
 
@@ -299,6 +339,60 @@ class IndexedDBService {
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  // ========== ETF 净流入（手动导入） ==========
+
+  async saveEtfFlows(rows: Array<{ date: string; symbol: string; name: string; netFlow: number; unit: string; sourceUrl: string }>): Promise<void> {
+    const db = await this.ensure();
+    const tx = db.transaction('etfFlows', 'readwrite');
+    const store = tx.objectStore('etfFlows');
+    const importedAt = Date.now();
+    rows.forEach((r, i) => {
+      const record: EtfFlowRecord = {
+        ...r,
+        id: `${r.date}-${r.symbol}-${importedAt}-${i}`,
+        importedAt,
+      };
+      store.put(record);
+    });
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async getAllEtfFlows(): Promise<EtfFlowRecord[]> {
+    const db = await this.ensure();
+    const tx = db.transaction('etfFlows', 'readonly');
+    const store = tx.objectStore('etfFlows');
+    return new Promise((resolve, reject) => {
+      const request = store.getAll();
+      request.onsuccess = () => resolve(request.result.sort((a, b) => b.date.localeCompare(a.date)));
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  // ========== 建议历史 ==========
+
+  async saveAdviceHistory(record: AdviceHistoryRecord): Promise<void> {
+    const db = await this.ensure();
+    const tx = db.transaction('adviceHistory', 'readwrite');
+    tx.objectStore('adviceHistory').put(record);
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async getAllAdviceHistory(): Promise<AdviceHistoryRecord[]> {
+    const db = await this.ensure();
+    const tx = db.transaction('adviceHistory', 'readonly');
+    return new Promise((resolve, reject) => {
+      const request = tx.objectStore('adviceHistory').index('createdAt').getAll();
+      request.onsuccess = () => resolve(request.result.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      request.onerror = () => reject(request.error);
     });
   }
 

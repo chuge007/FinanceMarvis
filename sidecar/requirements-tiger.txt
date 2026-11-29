@@ -1,0 +1,3 @@
+# 老虎证券只读侧车依赖（与 futu-api、data sidecar 分离）
+# 未配置凭证时不需要安装；凭证由环境变量 TIGER_CLIENT_ID / TIGER_PRIVATE_KEY / TIGER_ACCOUNT 提供
+tigeropen>=2.0.0

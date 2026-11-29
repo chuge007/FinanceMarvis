@@ -97,6 +97,18 @@ export const DataHealthBar = memo(function DataHealthBar() {
               {s.id === 'strategy-runner' ? (
                 <span className="ml-1 text-[#4d5364]">（本地回测未就绪；绩效公式区仍可查看口径）</span>
               ) : null}
+              {s.id === 'etf-flow' ? (
+                <span className="ml-1 text-[#4d5364]">（无免密接口，显示「缺」；可在「今日 → ETF」手动导入 CSV）</span>
+              ) : null}
+              {s.id === 'cot' ? (
+                <span className="ml-1 text-[#4d5364]">（需 CFTC_APP_TOKEN；未配置时期货仓位显示「缺」，不编造）</span>
+              ) : null}
+              {(s.id === 'form4' || s.id === 'finra') ? (
+                <span className="ml-1 text-[#4d5364]">（该数据域当前显示「缺」，无稳定主源）</span>
+              ) : null}
+              {s.id === 'tiger' ? (
+                <span className="ml-1 text-[#4d5364]">（只读侧车未配置凭证；不提供下单能力）</span>
+              ) : null}
             </div>
           ))}
         </div>

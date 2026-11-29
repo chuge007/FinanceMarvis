@@ -4,7 +4,7 @@
  * 只消费服务端算好的环境分数与核心因子，不在前端重算 ——
  * 这样同一屏里每个数字的口径与档案页完全一致。
  */
-import { memo, useMemo } from 'react';
+import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useFactors, useHealth, useRatios, useRegime } from '../../core/data/hooks';
 import { asOfLabel, missingOf } from '../../core/data/client';
 import type { RegimeBand } from '../../core/data/contracts';
@@ -84,7 +84,25 @@ const FACTOR_GROUPS = [
   { title: '流动性与情绪 · 钱有没有真的在动', ids: FACTOR_IDS.slice(12, 16) },
 ];
 
+const MarketOverviewPage = lazy(() => import('../market/MarketOverviewPage').then((m) => ({ default: m.MarketOverviewPage })));
+const AssetDimensionMatrix = lazy(() => import('../market/AssetDimensionMatrix').then((m) => ({ default: m.AssetDimensionMatrix })));
+const InstrumentDetailPage = lazy(() => import('../market/InstrumentDetailPage').then((m) => ({ default: m.InstrumentDetailPage })));
+const AdvicePanel = lazy(() => import('../market/AdvicePanel').then((m) => ({ default: m.AdvicePanel })));
+const EtfFlowImportPanel = lazy(() => import('../market/EtfFlowImportPanel').then((m) => ({ default: m.EtfFlowImportPanel })));
+
+type TodayTab = 'environment' | 'overview' | 'matrix' | 'instrument' | 'advice' | 'etf';
+
+const TODAY_TABS: { id: TodayTab; label: string; hint: string }[] = [
+  { id: 'environment', label: '环境', hint: '原有环境分数与关键指标' },
+  { id: 'overview', label: '全景', hint: '五读数一屏' },
+  { id: 'matrix', label: '矩阵', hint: '资产×维度' },
+  { id: 'instrument', label: '穿透', hint: '标的明细' },
+  { id: 'advice', label: '建议', hint: '带依据链的操作建议' },
+  { id: 'etf', label: 'ETF', hint: '净流入外部核对与导入' },
+];
+
 export const TodayPage = memo(function TodayPage() {
+  const [tab, setTab] = useState<TodayTab>('environment');
   const regime = useRegime('cn');
   const ratios = useRatios();
   const health = useHealth();
@@ -102,19 +120,48 @@ export const TodayPage = memo(function TodayPage() {
   return (
     <div className="space-y-3 p-3">
       <div>
-        <h2 className="text-[1.0625rem] font-bold text-[#d8dce6]">今日 · 现在这个环境，值不值得承担风险</h2>
+        <h2 className="text-[1.0625rem] font-bold text-[#d8dce6]">今日 · 市场全景与操作决策</h2>
         <p className="mt-1 text-[0.8125rem] text-[#636878]">
-          分数由信用利差、金融条件、波动率、通胀预期与沪深 300 动量加权得出；只描述体制，不预测涨跌。
+          从环境分数到五读数、矩阵下钻、操作建议，一屏回答「现在什么情况、我怎么操作」。
         </p>
       </div>
 
-      {unavailable && (
+      <div className="flex flex-wrap gap-1 border-b border-[#1a1d26]">
+        {TODAY_TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            title={t.hint}
+            className={`cursor-pointer border-b-2 px-3 py-2 text-[0.8125rem] transition-colors ${
+              tab === t.id
+                ? 'border-[#4078ff] text-[#4078ff]'
+                : 'border-transparent text-[#636878] hover:text-[#b0b5c0]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab !== 'environment' && (
+        <Suspense fallback={<div className="py-8 text-center text-[0.8125rem] text-[#4d5364]">加载中…</div>}>
+          {tab === 'overview' && <MarketOverviewPage />}
+          {tab === 'matrix' && <AssetDimensionMatrix />}
+          {tab === 'instrument' && <InstrumentDetailPage />}
+          {tab === 'advice' && <AdvicePanel />}
+          {tab === 'etf' && <EtfFlowImportPanel />}
+        </Suspense>
+      )}
+
+      {tab === 'environment' && unavailable && (
         <div className="rounded border border-[#f5a524]/40 bg-[#f5a524]/10 px-3 py-2 text-[0.8125rem] text-[#f5a524]">
           数据服务未就绪：请先启动本地服务（<code className="mx-1 rounded bg-black/30 px-1">npm run serve</code>），
           或等待首次回填完成。当前页面不会用估算值顶替。
         </div>
       )}
 
+      {tab === 'environment' && (
+      <>
       <div className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
         <section className="rounded-[5px] border border-[#1a1d26] bg-[#0f1118] p-4">
           <div className="flex items-start gap-4">
@@ -245,6 +292,8 @@ export const TodayPage = memo(function TodayPage() {
           ))}
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 });

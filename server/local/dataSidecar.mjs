@@ -30,6 +30,11 @@ const ALLOWED = new Set([
   'baostock.kline',
   'edgar.filings', 'edgar.13f',
   'ccxt.ticker', 'ccxt.ohlcv',
+  'wbgapi.series', 'sdmx.dataset',
+  'pytrends.interest',
+  'yfinance.history', 'yfinance.fundamentals',
+  'akshare.dataset',
+  'simfin.load', 'pandas_reader.famafrench',
   'python.call',
 ])
 

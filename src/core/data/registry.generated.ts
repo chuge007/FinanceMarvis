@@ -37,4 +37,4 @@ export const GENERATED_SOURCES: SourceRef[] = [
   { id: "databull", prefix: "/databull", label: "DataBull（Key）", datasets: ["cn:quote","cn:kline","cn:index","cn:news","cn:tick"], auth: "key", priority: "P2", markets: ["cn","hk","us"], ttl: 30, viaProxy: false, domain: "market", role: "backup", quality: "aggregator", stability: "S2" },
 ];
 
-export const GENERATED_AT = "2026-11-27T08:21:26.309Z";
+export const GENERATED_AT = "2026-11-27T15:50:20.467Z";

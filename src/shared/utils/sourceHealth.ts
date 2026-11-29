@@ -11,7 +11,8 @@ export type SourceId =
   | 'convex' | 'fred' | 'yahoo' | 'cboe' | 'news' | 'fed' | 'twse'
   | 'eastmoney' | 'tencent' | 'sina' | 'treasury' | 'data-sidecar'
   | 'tushare' | 'fmp' | 'edgar' | 'ccxt' | 'akshare' | 'baostock'
-  | 'python-runtime' | 'strategy-runner';
+  | 'python-runtime' | 'strategy-runner'
+  | 'etf-flow' | 'cot' | 'form4' | 'finra' | 'tiger';
 
 export interface SourceHealth {
   id: SourceId;
@@ -43,6 +44,11 @@ const LABELS: Record<SourceId, string> = {
   baostock: 'baostock（A 股 K 线备源）',
   'python-runtime': 'Python 3.11+ 运行时',
   'strategy-runner': '本地回测 / 绩效计算',
+  'etf-flow': 'ETF 净流入（外部核对 / 手动导入）',
+  cot: 'CFTC COT 持仓（需 token）',
+  form4: 'SEC Form 4 内部人交易',
+  finra: 'FINRA 卖空量 / 保证金债务',
+  tiger: '老虎证券（只读侧车）',
 };
 
 const state = new Map<SourceId, SourceHealth>();

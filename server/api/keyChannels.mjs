@@ -44,6 +44,36 @@ const CHANNELS = [
     scope: '另类数据集 / 全球宏观',
     env: 'NASDAQ_DATA_LINK_API_KEY', endpoint: 'https://data.nasdaq.com/api/v3',
   },
+  {
+    id: 'polygon', key: 'polygon', label: 'Polygon / Massive',
+    scope: '美股逐笔 / 期权链 / 快照 / 财报（付费档含实时）',
+    env: 'POLYGON_API_KEY', endpoint: 'https://api.massive.com',
+  },
+  {
+    id: 'finnhub', key: 'finnhub', label: 'Finnhub',
+    scope: '美股行情 / 分析师 / 另类数据 / 新闻情绪',
+    env: 'FINNHUB_API_KEY', endpoint: 'https://finnhub.io/api/v1',
+  },
+  {
+    id: 'tiingo', key: 'tiingo', label: 'Tiingo',
+    scope: '美股 EOD / 新闻 / 加密；IEX 实时流',
+    env: 'TIINGO_API_KEY', endpoint: 'https://api.tiingo.com',
+  },
+  {
+    id: 'simfin', key: 'simfin', label: 'SimFin',
+    scope: '标准化财务三表（美股 / 德国）',
+    env: 'SIMFIN_API_KEY', endpoint: 'https://simfin.com/api',
+  },
+  {
+    id: 'fred', key: 'fred', label: 'FRED（点时修订）',
+    scope: 'ALFRED 数据修订历史；CSV 直连已免 Key',
+    env: 'FRED_API_KEY', endpoint: 'https://api.stlouisfed.org/fred',
+  },
+  {
+    id: 'eodhd', key: 'eodhd', label: 'EODHD',
+    scope: '60+ 交易所 EOD / 基本面 / 宏观（无 GitHub 仓库，HTTP 直连）',
+    env: 'EODHD_API_KEY', endpoint: 'https://eodhd.com/api',
+  },
 ]
 
 function masked(key) {

@@ -19,6 +19,10 @@ import { registerDataSidecarRoutes } from './api/dataSidecar.mjs'
 import { registerStrategyRoutes } from './api/strategy.mjs'
 import { registerCapabilityCallRoutes } from './api/capabilityCall.mjs'
 import { registerKeyChannelRoutes } from './api/keyChannels.mjs'
+import { registerMarketOverviewRoutes } from './api/marketOverview.mjs'
+import { registerInstrumentRoutes } from './api/instrument.mjs'
+import { registerSignalsRoutes } from './api/signals.mjs'
+import { registerTigerRoutes } from './api/tiger.mjs'
 import { createWindClient } from './adapters/wind.mjs'
 
 /**
@@ -61,6 +65,12 @@ export async function createServices({ config, transport, log = () => {} }) {
   // 能力清单通用调用：装库后可直接试取公开数据函数
   registerCapabilityCallRoutes(apiRouter, { dataSidecar })
   registerKeyChannelRoutes(apiRouter, { config })
+
+  // 市场集中显示：聚合读数、标的穿透、事实信号（建议编排在前端）
+  registerMarketOverviewRoutes(apiRouter, { db, adapters })
+  registerInstrumentRoutes(apiRouter, { db, adapters })
+  registerSignalsRoutes(apiRouter, { db })
+  registerTigerRoutes(apiRouter, { config })
 
   const wind = createWindClient({ transport, config, log })
   registerWindRoutes(apiRouter, { wind })

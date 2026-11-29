@@ -1,11 +1,24 @@
 # Marvis 数据侧车依赖（与 futu-api 分开，装一个失败不连坐另一个）
 # Python >= 3.11（AkShare 硬要求）
+setuptools>=68
+
+# ── 核心：已有侧车方法直接依赖 ──────────────────────────────────────────
 akshare>=1.18.0
 edgartools>=2.0.0
 ccxt>=4.4.0
 baostock>=0.8.9
 # 通用白名单调用的额外库：efinance / yahooquery / adata
-setuptools>=68
 efinance>=0.5.9
 yahooquery>=2.4.1
 adata>=2.9.5
+
+# ── 新增免 Key 源（本轮接入）────────────────────────────────────────────
+wbgapi>=1.0.12          # 世界银行 1600+ 指标 / 220 国家
+pysdmx>=1.4.0           # SDMX：IMF / ECB / BIS / OECD
+pytrends>=4.9.2         # Google Trends 搜索热度（非官方）
+yfinance>=0.2.54        # Yahoo 行情 / 财务 / 期权链（非官方，需代理）
+pandas-datareader>=0.10.0  # Fama-French / OECD / Eurostat
+
+# ── 需 Key 源（先装库，填 Key 后启用）────────────────────────────────────
+simfin>=1.0.2           # 标准化财务三表（需免费 Key）
+fredapi>=0.5.0          # FRED 点时修订（需免费 Key；CSV 通道已直连，备用）

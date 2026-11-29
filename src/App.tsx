@@ -193,7 +193,7 @@ export const App = memo(function App() {
       </main>
 
       <footer className="border-t border-[#1a1d26] px-3 py-2 text-center text-[0.75rem] leading-relaxed text-[#4d5364]">
-        不构成投资建议 · 不具备证券投资咨询资质 · 数据可能延迟（页面会标注来源与数据日期）· 投资有风险，本金可能亏损
+        市场信息仅供参考 · 操作建议由规则生成，不构成投资建议 · 不代下单 · 投资有风险
       </footer>
 
       <Suspense fallback={null}>

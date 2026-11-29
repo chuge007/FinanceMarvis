@@ -250,7 +250,6 @@ export const AlertPage: React.FC = () => {
 
   useEffect(() => {
     loadAlerts();
-    requestNotificationPermission();
   }, [loadAlerts]);
 
   return (
@@ -261,7 +260,7 @@ export const AlertPage: React.FC = () => {
           <p className="text-sm text-gray-500 mt-1">保存你的价格与指标阈值，作为检查清单使用</p>
         </div>
         <button
-          onClick={() => setShowAddDialog(true)}
+          onClick={() => { requestNotificationPermission(); setShowAddDialog(true); }}
           className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
         >
           + 添加告警

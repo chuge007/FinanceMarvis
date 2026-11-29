@@ -7,7 +7,8 @@
  *  3. 比例来自「期限 + 风险承受能力（问卷）+ 风险承受意愿（可接受浮亏）」三者取小，
  *     而不是来自对涨跌的预测。
  *  4. 市场状态只做「下调风险预算」的不对称调整，绝不因为状态好而上调仓位。
- *  5. 只给资产大类与工具类型，不给个股、不给目标价、不给预期收益。
+ *  5. 本引擎输出的是资产大类与风险预算上限；标的级操作建议由 signals/adviceService 在
+ *     完成风险揭示与用户确认后生成，且不得突破这里的权益上限。
  */
 
 export type RiskLevel = 'conservative' | 'balanced' | 'growth' | 'aggressive';
@@ -93,6 +94,8 @@ export interface Plan {
   warnings: string[];
   blocked: boolean;
   regime: { applied: boolean; delta: number; reason: string };
+  /** 供 R9 目标偏离规则使用：各资产大类当前目标权重（0–100） */
+  targetWeight: { equity: number; bond: number; cash: number };
 }
 
 export interface RegimeInput {
@@ -409,6 +412,7 @@ export function buildPlan(profile: Profile, regime?: RegimeInput | null): Plan {
     warnings,
     blocked,
     regime: regimeInfo,
+    targetWeight: { equity: equityPct, bond: bondPct, cash: cashPct },
   };
 }
 

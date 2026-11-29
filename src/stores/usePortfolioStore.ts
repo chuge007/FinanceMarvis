@@ -17,6 +17,12 @@ export interface Position {
   weight: number;
   createdAt: number;
   updatedAt: number;
+  assetClass?: 'stock' | 'option' | 'future' | 'etf';
+  source?: 'manual' | 'broker-readonly';
+  asOf?: string;
+  targetWeight?: number;
+  currency?: string;
+  option?: { type: 'call' | 'put'; strike: number; expiry: string; contracts: number };
 }
 
 export interface PortfolioSummary {
@@ -30,6 +36,9 @@ export interface PortfolioSummary {
   totalAssets: number;
   positionCount: number;
   winRate: number;
+  /** true 表示没有足够数据计算，0 不是真实读数 */
+  dayPnLUnavailable: boolean;
+  winRateUnavailable: boolean;
 }
 
 interface PortfolioState {
@@ -62,6 +71,8 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     totalAssets: 100000,
     positionCount: 0,
     winRate: 0,
+    dayPnLUnavailable: true,
+    winRateUnavailable: true,
   },
   trades: [],
   loading: false,
@@ -72,11 +83,15 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
       const records = await dbService.getAllPositions();
       const positions: Position[] = records.map(r => ({
         ...r,
+        assetClass: r.assetClass ?? 'stock',
+        source: r.source ?? 'manual',
+        currency: r.currency ?? (r.market === 'CN' ? 'CNY' : r.market === 'US' ? 'USD' : 'USDT'),
+        asOf: r.asOf,
         pnl: (r.currentPrice - r.avgCost) * r.quantity,
         pnlPercent: ((r.currentPrice - r.avgCost) / r.avgCost) * 100,
         marketValue: r.currentPrice * r.quantity,
         costBasis: r.avgCost * r.quantity,
-        weight: 0, // 稍后计算
+        weight: 0,
       }));
       
       set({ positions });
@@ -262,10 +277,11 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
         totalPnLPercent,
         totalAssets: totalValue + summary.cash,
         positionCount: positions.length,
-        // dayPnL 需要与昨日收盘价比较，暂时设为0
         dayPnL: 0,
         dayPnLPercent: 0,
-        winRate: 0, // 需要根据历史交易计算
+        dayPnLUnavailable: true,
+        winRate: 0,
+        winRateUnavailable: true,
       },
     });
   },

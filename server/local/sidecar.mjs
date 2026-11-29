@@ -14,11 +14,13 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SCRIPT = path.resolve(HERE, '..', '..', 'sidecar', 'main.py')
 
+// 券商数据只读：下单/撤单方法一律不在白名单内（含 snake_case 变体）。
+// 产品定位是信息显示与规则化建议，不连接任何交易通道。
 const ALLOWED = new Set([
   'ping', 'snapshot', 'kline', 'curKline', 'rtData', 'ticker', 'orderbook',
   'brokerQueue', 'capitalFlow', 'capitalDistribution', 'optionChain', 'optionExpiry',
   'stockFilter', 'subscribe', 'unsubscribe', 'subscriptionStatus',
-  'accounts', 'portfolio', 'orders', 'placeOrder', 'cancelOrder',
+  'accounts', 'portfolio', 'orders',
 ])
 
 export function isAllowedMethod(method) {

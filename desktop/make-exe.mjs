@@ -76,7 +76,7 @@ const serverFiles = walk(SERVER_DIR).filter((f) => f.endsWith('.mjs'))
 const SIDECAR_DIR = path.join(ROOT, 'sidecar')
 const sidecarFiles = fs.existsSync(SIDECAR_DIR)
   ? walk(SIDECAR_DIR).filter(
-      (f) => f.endsWith('.py') || f === 'requirements.txt' || f === 'requirements-data.txt',
+      (f) => f.endsWith('.py') || f === 'requirements.txt' || f === 'requirements-data.txt' || f === 'requirements-tiger.txt',
     )
   : []
 // 共享领域内核：server 与 exe 引用同一份，必须和内嵌服务端一起打包

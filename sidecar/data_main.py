@@ -11,11 +11,16 @@ import argparse
 import importlib
 import importlib.util
 import json
+import os
+import socket
 import sys
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-LIB_NAMES = ('akshare', 'edgar', 'ccxt', 'baostock', 'efinance', 'yahooquery', 'adata')
+LIB_NAMES = (
+    'akshare', 'edgar', 'ccxt', 'baostock', 'efinance', 'yahooquery', 'adata',
+    'wbgapi', 'pysdmx', 'pytrends', 'yfinance', 'pandas_datareader', 'simfin', 'fredapi',
+)
 
 # 通用调用的严格白名单：只允许已装库的数据模块；禁止内建/系统/子进程/文件类模块。
 ALLOWED_LIBS = {
@@ -23,7 +28,35 @@ ALLOWED_LIBS = {
     'efinance': 'efinance',
     'yahooquery': 'yahooquery',
     'adata': 'adata',
+    'wbgapi': 'wbgapi',
+    'pysdmx': 'pysdmx',
+    'pytrends': 'pytrends',
+    'yfinance': 'yfinance',
+    'pandas_datareader': 'pandas_datareader',
+    'simfin': 'simfin',
+    'fredapi': 'fredapi',
+    'baostock': 'baostock',
+    'ccxt': 'ccxt',
 }
+
+# 出海源代理：与 Node transport 同端口顺序；探测到后设置环境变量供 requests/yfinance 使用。
+PROXY_PORTS = (7897, 7890, 10809, 1080)
+DETECTED_PROXY = ''
+
+
+def detect_proxy():
+    if os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or os.environ.get('ALL_PROXY'):
+        return os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or os.environ.get('ALL_PROXY')
+    for port in PROXY_PORTS:
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=0.25):
+                proxy = 'http://127.0.0.1:{0}'.format(port)
+                os.environ['HTTPS_PROXY'] = proxy
+                os.environ['HTTP_PROXY'] = proxy
+                return proxy
+        except OSError:
+            continue
+    return ''
 # 函数名允许点号分隔的公开子模块路径（如 stock.get_quote_history），每段都不得以下划线开头。
 SAFE_SYMBOL = __import__('re').compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$')
 # 不在启动阶段 import：akshare 首次导入可达数秒，会让 health 探测 6s 超时。
@@ -89,6 +122,7 @@ def call(method, params):
             'libs': libs,
             'importErrors': {},
             'libVersion': 'find_spec（未实际导入）',
+            'proxy': DETECTED_PROXY,
         }, method), 200
 
     if method == 'akshare.stock_lhb':
@@ -235,7 +269,11 @@ def call(method, params):
             symbol = params.get('symbol', 'BTC/USDT')
             if exchange_id not in ccxt.exchanges:
                 return fail('BAD_REQUEST', '不支持的交易所 {0}'.format(exchange_id)), 200
-            exchange = getattr(ccxt, exchange_id)({'enableRateLimit': True})
+            opts = {'enableRateLimit': True}
+            if DETECTED_PROXY:
+                # ccxt 不读环境变量代理，必须显式 httpsProxy；proxyUrl 与环境变量会冲突。
+                opts['httpsProxy'] = DETECTED_PROXY
+            exchange = getattr(ccxt, exchange_id)(opts)
             ticker = exchange.fetch_ticker(symbol)
             return ok({
                 'symbol': symbol,
@@ -258,7 +296,10 @@ def call(method, params):
             limit = int(params.get('limit', 500))
             if exchange_id not in ccxt.exchanges:
                 return fail('BAD_REQUEST', '不支持的交易所 {0}'.format(exchange_id)), 200
-            exchange = getattr(ccxt, exchange_id)({'enableRateLimit': True})
+            opts = {'enableRateLimit': True}
+            if DETECTED_PROXY:
+                opts['httpsProxy'] = DETECTED_PROXY
+            exchange = getattr(ccxt, exchange_id)(opts)
             candles = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
             rows = [{
                 'date': datetime.fromtimestamp(c[0] / 1000, tz=timezone.utc).strftime('%Y-%m-%d'),
@@ -268,6 +309,160 @@ def call(method, params):
                 'rows': rows, 'symbol': symbol, 'exchange': exchange_id, 'timeframe': timeframe,
                 'caliber': '单一交易所 {0}；USDT 计价不等同 USD'.format(exchange_id),
             }, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── 世界银行：1600+ 指标 / 220 国家，免 Key ──────────────────────────
+    if method == 'wbgapi.series':
+        wbgapi = load_lib('wbgapi')
+        if wbgapi is None:
+            return missing_lib('wbgapi')
+        try:
+            indicator = params.get('indicator', 'NY.GDP.MKTP.CD')
+            economies = params.get('economies') or ['CHN', 'USA']
+            latest = params.get('latest')
+            rows = []
+            for r in wbgapi.data.fetch(indicator, economies):
+                rows.append({
+                    'date': str(r.get('time', '')).replace('YR', ''),
+                    'economy': r.get('economy'),
+                    'value': r.get('value'),
+                })
+            if latest:
+                rows = [r for r in rows if str(r['date']) == str(latest)]
+            rows.sort(key=lambda x: (x.get('economy') or '', x.get('date') or ''))
+            return ok({'rows': rows, 'indicator': indicator, 'caliber': '世界银行 WDI；年度；现价美元或指标原始单位'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── SDMX：IMF / ECB / BIS / OECD，免 Key ──────────────────────────────
+    if method == 'sdmx.dataset':
+        pysdmx = load_lib('pysdmx')
+        if pysdmx is None:
+            return missing_lib('pysdmx')
+        return fail('CAPABILITY_ERROR', 'SDMX 需指定具体 dataflow；请用 python.call(pysdmx, ...) 按 dataflow 取数'), 200
+
+    # ── Google Trends 搜索热度，免 Key ───────────────────────────────────
+    if method == 'pytrends.interest':
+        pytrends = load_lib('pytrends')
+        if pytrends is None:
+            return missing_lib('pytrends')
+        try:
+            from pytrends.request import TrendReq
+            keywords = params.get('keywords') or ['bitcoin']
+            timeframe = params.get('timeframe', 'today 12-m')
+            geo = params.get('geo', '')
+            client = TrendReq(hl='en-US', tz=0, timeout=(10, 25))
+            client.build_payload(kw_list=keywords[:5], timeframe=timeframe, geo=geo)
+            df = client.interest_over_time()
+            rows = []
+            for idx, row in df.iterrows():
+                item = {'date': str(idx)[:10]}
+                for k, v in row.items():
+                    if k == 'isPartial':
+                        continue
+                    item[k] = int(v) if hasattr(v, '__int__') else v
+                rows.append(item)
+            return ok({'rows': rows, 'keywords': keywords, 'geo': geo, 'caliber': 'Google Trends 指数化搜索热度；非官方接口'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── yfinance：Yahoo 行情 / 财务，免 Key，需代理 ───────────────────────
+    if method in ('yfinance.history', 'yfinance.fundamentals'):
+        yfinance = load_lib('yfinance')
+        if yfinance is None:
+            return missing_lib('yfinance')
+        try:
+            symbol = params.get('symbol', 'AAPL')
+            ticker = yfinance.Ticker(symbol)
+            if method == 'yfinance.history':
+                period = params.get('period', '1y')
+                hist = ticker.history(period=period, auto_adjust=True)
+                rows = [{
+                    'date': str(idx.date()),
+                    'open': float(r.get('Open', 0)), 'high': float(r.get('High', 0)),
+                    'low': float(r.get('Low', 0)), 'close': float(r.get('Close', 0)),
+                    'volume': int(r.get('Volume', 0) or 0),
+                } for idx, r in hist.iterrows()]
+                return ok({'rows': rows, 'symbol': symbol, 'caliber': 'Yahoo 前复权日线；非官方接口，需代理'}, method), 200
+            info = ticker.info or {}
+            fi = ticker.fast_info or {}
+            return ok({
+                'value': {
+                    'symbol': symbol,
+                    'marketCap': info.get('marketCap'),
+                    'trailingPE': info.get('trailingPE'),
+                    'forwardPE': info.get('forwardPE'),
+                    'sector': info.get('sector'),
+                    'industry': info.get('industry'),
+                    'currency': info.get('currency') or fi.get('currency'),
+                },
+                'caliber': 'Yahoo quoteSummary 摘要；非官方接口，需代理',
+            }, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── AkShare 扩展：期货 / 外汇 / 宏观 / ETF / 可转债，免 Key ──────────
+    if method == 'akshare.dataset':
+        akshare = load_lib('akshare')
+        if akshare is None:
+            return missing_lib('akshare')
+        dataset = params.get('dataset', '')
+        DATASETS = {
+            'futures-daily': ('futures_zh_daily_sina', {'symbol': params.get('symbol', 'RB0')}),
+            'forex-hist': ('fx_hist_em', {'symbol': params.get('symbol', 'USDCNH')}),
+            'etf-spot': ('fund_etf_spot_em', {}),
+            'cb-list': ('bond_cb_jsl', {}),
+            'macro-cpi': ('macro_china_cpi', {}),
+            'macro-pmi': ('macro_china_pmi', {}),
+            'lhb': ('stock_lhb_detail_em', {'start_date': params.get('start_date', ''), 'end_date': params.get('end_date', '')}),
+            'fund-nav': ('fund_open_fund_info_em', {'symbol': params.get('symbol', '000001'), 'indicator': '单位净值走势'}),
+        }
+        if dataset not in DATASETS:
+            return fail('BAD_REQUEST', '不支持的 AkShare 数据集 {0}；可选：{1}'.format(dataset, '、'.join(DATASETS))), 200
+        fn_name, kwargs = DATASETS[dataset]
+        try:
+            fn = getattr(akshare, fn_name, None)
+            if fn is None:
+                return fail('CAPABILITY_ERROR', 'AkShare 无函数 {0}'.format(fn_name)), 200
+            result = fn(**{k: v for k, v in kwargs.items() if v not in (None, '')})
+            payload = {'rows': rows_of(result), 'dataset': dataset, 'caliber': 'AkShare 公开网页抓取；无 PIT 锚点，仅补字段'}
+            return ok(payload, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('CAPABILITY_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── SimFin 标准化财务报表（需 Key，由 params.key 传入）───────────────
+    if method == 'simfin.load':
+        simfin = load_lib('simfin')
+        if simfin is None:
+            return missing_lib('simfin')
+        key = params.get('key', '')
+        if not key:
+            return fail('KEY_REQUIRED', 'SimFin 需要在设置中填入 API Key'), 200
+        try:
+            simfin.api.set_api_key(key)
+            dataset = params.get('dataset', 'income')
+            fn = getattr(simfin, 'load_' + dataset, None)
+            if fn is None:
+                return fail('BAD_REQUEST', '不支持的 SimFin 数据集 {0}'.format(dataset)), 200
+            df = fn(market=params.get('market', 'us'))
+            return ok({'rows': rows_of(df.head(int(params.get('limit', 200)))), 'dataset': dataset,
+                       'caliber': 'SimFin 标准化财务报表；需 Key'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── pandas-datareader：Fama-French / OECD / Eurostat，免 Key ──────────
+    if method == 'pandas_reader.famafrench':
+        pdr = load_lib('pandas_datareader')
+        if pdr is None:
+            return missing_lib('pandas_datareader')
+        try:
+            name = params.get('name', 'F-F_Research_Data_Factors')
+            data = pdr.DataReader(name, 'famafrench', start=params.get('start', '2020-01-01'))
+            frame = next(iter(data.values())) if isinstance(data, dict) else data
+            rows = [{'date': str(idx)[:10], 'value': float(r.iloc[0]) if hasattr(r, 'iloc') else float(r)}
+                    for idx, r in frame.iterrows()]
+            return ok({'rows': rows, 'name': name, 'caliber': 'Kenneth French 因子库；月度'}, method), 200
         except Exception as exc:  # noqa: BLE001
             return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 
@@ -373,6 +568,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global DETECTED_PROXY
+    DETECTED_PROXY = detect_proxy()
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--host', default='127.0.0.1')

@@ -122,10 +122,28 @@ export function buildAdapters({ transport, config, log }) {
     },
     {
       id: 'data-sidecar',
-      label: 'Python 数据侧车（AkShare / SEC EDGAR / ccxt）',
+      label: 'Python 数据侧车（AkShare / EDGAR / ccxt / 世行 / Yahoo / Trends）',
       // 实际可用状态由 /api/v1/data-sidecar/status 探测；这里只给安装指引，不假报可用。
       available: false,
       hint: '运行 py -3.11 -m pip install -r sidecar/requirements-data.txt 后，在「数据」页查看探测结果',
+    },
+    {
+      id: 'wbgapi',
+      label: '世界银行 WDI（1600+ 指标，免 Key）',
+      available: false,
+      hint: '已安装 wbgapi；通过侧车 wbgapi.series 取数，在「数据」页使用 wb:* 序列',
+    },
+    {
+      id: 'pytrends',
+      label: 'Google Trends 搜索热度（免 Key）',
+      available: false,
+      hint: '已安装 pytrends；非官方接口，仅作关注度代理，限流时显示「缺」',
+    },
+    {
+      id: 'yfinance',
+      label: 'Yahoo Finance 侧车（免 Key，需代理）',
+      available: false,
+      hint: '已安装 yfinance；走本机代理，与 FMP 主源交叉核对后才可换主',
     },
     {
       id: 'wind',

@@ -94,6 +94,12 @@ export function loadConfig(overrides = {}) {
       'alpha-vantage': process.env.ALPHA_VANTAGE_API_KEY || fileKeys.ALPHA_VANTAGE_API_KEY || '',
       twelvedata: process.env.TWELVEDATA_API_KEY || fileKeys.TWELVEDATA_API_KEY || '',
       'nasdaq-data-link': process.env.NASDAQ_DATA_LINK_API_KEY || fileKeys.NASDAQ_DATA_LINK_API_KEY || '',
+      polygon: process.env.POLYGON_API_KEY || fileKeys.POLYGON_API_KEY || '',
+      finnhub: process.env.FINNHUB_API_KEY || fileKeys.FINNHUB_API_KEY || '',
+      tiingo: process.env.TIINGO_API_KEY || fileKeys.TIINGO_API_KEY || '',
+      simfin: process.env.SIMFIN_API_KEY || fileKeys.SIMFIN_API_KEY || '',
+      fred: process.env.FRED_API_KEY || fileKeys.FRED_API_KEY || '',
+      eodhd: process.env.EODHD_API_KEY || fileKeys.EODHD_API_KEY || '',
     },
     /** 可选客户端探测地址 */
     clients: {

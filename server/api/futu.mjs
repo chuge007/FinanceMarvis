@@ -19,9 +19,9 @@ export function registerFutuRoutes(router, { sidecar, config }) {
       envelope(
         {
           ...probe,
-          realTradingEnabled: !!config.allowRealTrading,
+          readOnly: true,
           hint: probe.available
-            ? 'OpenD 与 futu-api 就绪'
+            ? 'OpenD 与 futu-api 就绪（只读数据；不提供下单能力）'
             : '需安装 futu-api>=10.4.6408 并运行 OpenD 127.0.0.1:11111；本域显示不可得',
         },
         { source: 'futu:sidecar', asOf: today(), ...(probe.available ? {} : { missing: ['富途侧车不可用'] }) },
@@ -42,8 +42,8 @@ export function registerFutuRoutes(router, { sidecar, config }) {
       sendError(res, 400, 'BAD_REQUEST', `不允许的方法 ${method}`)
       return
     }
-    if (env === 'REAL' && !config.allowRealTrading) {
-      sendError(res, 403, 'BAD_REQUEST', '真实交易未启用；默认仅模拟盘')
+    if (env === 'REAL') {
+      sendError(res, 403, 'BAD_REQUEST', '本产品为只读市场信息工具，不提供真实交易通道')
       return
     }
 

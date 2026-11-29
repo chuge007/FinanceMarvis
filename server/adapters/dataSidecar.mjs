@@ -1,10 +1,18 @@
 /**
- * 数据侧车适配器：SEC EDGAR / ccxt / AkShare 特色品类。
+ * 数据侧车适配器：SEC EDGAR / ccxt / AkShare / 世界银行 / Yahoo / Google Trends / Fama-French。
  *
  * 纪律：侧车未就绪或方法失败时 fetch 返回空数组 / {available:false}，
  * 调度器与健康条会显示「缺」，绝不用模拟值顶替（README 数据可信度分级）。
  */
 import { defineSeries } from './base.mjs'
+
+/** 把侧车 {rows} 转成 {date,value} 数值点；过滤非法值，不用 0 顶替。 */
+function toPoints(rows, valueKey = 'value') {
+  if (!Array.isArray(rows)) return []
+  return rows
+    .filter((r) => r?.date && Number.isFinite(Number(r[valueKey])))
+    .map((r) => ({ date: String(r.date).slice(0, 10), value: Number(r[valueKey]) }))
+}
 
 /** 历史库只存数值点：加密最新价用单点的「今日」序列承载，口径写在 caliber。 */
 export const SERIES = [
@@ -60,6 +68,94 @@ export const SERIES = [
       return res.result.rows
         .filter((r) => r?.date && Number.isFinite(Number(r.close)))
         .map((r) => ({ date: String(r.date).slice(0, 10), value: Number(r.close) }))
+    },
+  }),
+
+  // ── 世界银行：中国 / 美国 GDP 现价美元（年度，免 Key）────────────────
+  defineSeries({
+    id: 'wb:CN-gdp-usd',
+    label: '中国 GDP（现价美元 · 世界银行）',
+    source: 'sidecar-data',
+    dataset: 'macro:global',
+    market: 'cn',
+    freq: 'yearly',
+    unit: '美元',
+    caliber: 'World Bank WDI NY.GDP.MKTP.CD；年度，现价美元',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('wbgapi.series', { indicator: 'NY.GDP.MKTP.CD', economies: ['CHN'] })
+      if (!res.ok) return []
+      return toPoints((res.result?.rows ?? []).filter((r) => r.economy === 'CHN'))
+    },
+  }),
+  defineSeries({
+    id: 'wb:US-gdp-usd',
+    label: '美国 GDP（现价美元 · 世界银行）',
+    source: 'sidecar-data',
+    dataset: 'macro:global',
+    market: 'us',
+    freq: 'yearly',
+    unit: '美元',
+    caliber: 'World Bank WDI NY.GDP.MKTP.CD；年度，现价美元',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('wbgapi.series', { indicator: 'NY.GDP.MKTP.CD', economies: ['USA'] })
+      if (!res.ok) return []
+      return toPoints((res.result?.rows ?? []).filter((r) => r.economy === 'USA'))
+    },
+  }),
+
+  // ── yfinance：SPY EOD（需代理，免 Key）─────────────────────────────────
+  defineSeries({
+    id: 'yfin:spy-eod',
+    label: 'SPY 前复权日线（Yahoo 侧车）',
+    source: 'sidecar-data',
+    dataset: 'us:eod',
+    market: 'us',
+    freq: 'daily',
+    unit: '美元',
+    caliber: 'Yahoo 非官方接口前复权日线；需代理；与 FMP 主源交叉核对后才可换主',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('yfinance.history', { symbol: 'SPY', period: '2y' })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'close')
+    },
+  }),
+
+  // ── Google Trends：BTC 搜索热度（情绪代理，非官方）────────────────────
+  defineSeries({
+    id: 'trends:bitcoin',
+    label: 'Bitcoin 搜索热度（Google Trends）',
+    source: 'sidecar-data',
+    dataset: 'sentiment:attention',
+    market: 'global',
+    freq: 'daily',
+    unit: '指数',
+    caliber: 'Google Trends 指数化搜索热度 0-100；非官方接口，仅作关注度代理',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('pytrends.interest', { keywords: ['bitcoin'], timeframe: 'today 12-m' })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'bitcoin')
+    },
+  }),
+
+  // ── Fama-French 因子（月度，免 Key）───────────────────────────────────
+  defineSeries({
+    id: 'ff:mkt',
+    label: 'Fama-French 市场风险溢价 MKT（月度）',
+    source: 'sidecar-data',
+    dataset: 'factor:ff',
+    market: 'us',
+    freq: 'monthly',
+    unit: '%',
+    caliber: 'Kenneth French 数据库 F-F_Research_Data_Factors；月度 MKT',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('pandas_reader.famafrench', { name: 'F-F_Research_Data_Factors', start: '2015-01-01' })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows)
     },
   }),
 ]
@@ -142,6 +238,52 @@ export const SNAPSHOTS = [
       const res = await ctx.dataSidecar.call('akshare.forex', { symbol: 'USDCNH' })
       if (!res.ok) return { available: false, reason: res.error?.message ?? '外汇数据不可得' }
       return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [] }
+    },
+  },
+
+  // ── AkShare 扩展品类：ETF / 可转债 / 中国宏观 ──────────────────────────
+  {
+    id: 'cn:etf-spot',
+    label: '场内 ETF 实时快照（AkShare）',
+    source: 'sidecar-data',
+    ttlSec: 300,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('akshare.dataset', { dataset: 'etf-spot' })
+      if (!res.ok) return { available: false, reason: res.error?.message ?? 'ETF 不可得' }
+      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [], caliber: res.result?.caliber }
+    },
+  },
+  {
+    id: 'cn:convertible-bonds',
+    label: '可转债清单（AkShare · 集思录）',
+    source: 'sidecar-data',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('akshare.dataset', { dataset: 'cb-list' })
+      if (!res.ok) return { available: false, reason: res.error?.message ?? '可转债不可得' }
+      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [], caliber: res.result?.caliber }
+    },
+  },
+  {
+    id: 'cn:cpi-sidecar',
+    label: '中国 CPI 月度（AkShare）',
+    source: 'sidecar-data',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('akshare.dataset', { dataset: 'macro-cpi' })
+      if (!res.ok) return { available: false, reason: res.error?.message ?? 'CPI 不可得' }
+      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [], caliber: res.result?.caliber }
+    },
+  },
+  {
+    id: 'cn:pmi-sidecar',
+    label: '中国 PMI 月度（AkShare）',
+    source: 'sidecar-data',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('akshare.dataset', { dataset: 'macro-pmi' })
+      if (!res.ok) return { available: false, reason: res.error?.message ?? 'PMI 不可得' }
+      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [], caliber: res.result?.caliber }
     },
   },
 ]
