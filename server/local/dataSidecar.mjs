@@ -33,6 +33,7 @@ const ALLOWED = new Set([
   'wbgapi.series', 'sdmx.dataset',
   'pytrends.interest',
   'yfinance.history', 'yfinance.fundamentals',
+  'yahooquery.history', 'yahooquery.fundamentals',
   'akshare.dataset',
   'simfin.load', 'pandas_reader.famafrench',
   'python.call',

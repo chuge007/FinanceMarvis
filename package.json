@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "serve": "node server/index.mjs",
     "gen:registry": "node scripts/gen-source-registry.mjs",
-    "probe": "node scripts/probe-sources.mjs"
+    "probe": "node scripts/probe-sources.mjs",
+    "probe:global": "node scripts/probe-global-sources.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",

@@ -8,12 +8,14 @@
   - edgartools 的安装包提供的是 `edgar` 模块，不能用 `edgartools` 作为 import 名。
 """
 import argparse
+import contextlib
 import importlib
 import importlib.util
 import json
 import os
 import socket
 import sys
+import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -37,6 +39,8 @@ ALLOWED_LIBS = {
     'fredapi': 'fredapi',
     'baostock': 'baostock',
     'ccxt': 'ccxt',
+    'edgar': 'edgar',               # edgartools：SEC 10-K/10-Q/13F/Form4、持仓、事件
+    'sec_edgar_downloader': 'sec_edgar_downloader',  # SEC 原始文件批量下载
 }
 
 # 出海源代理：与 Node transport 同端口顺序；探测到后设置环境变量供 requests/yfinance 使用。
@@ -44,12 +48,58 @@ PROXY_PORTS = (7897, 7890, 10809, 1080)
 DETECTED_PROXY = ''
 
 
+def _clash_direct_mode(port):
+    """Clash Verge：若 GLOBAL 选中 DIRECT，则代理端口等同直连，视为不可用代理。
+
+    只查本机 external-controller，不依赖第三方库；查不到时返回 False（保守：继续走实际转发验证）。
+    """
+    try:
+        import urllib.parse
+        import urllib.request
+        base = 'http://127.0.0.1:{0}'.format(9097)
+        for candidate in (base,):
+            try:
+                req = urllib.request.Request(candidate + '/proxies', headers={'Authorization': 'Bearer set-your-secret'})
+                with urllib.request.urlopen(req, timeout=0.8) as resp:
+                    data = json.loads(resp.read().decode('utf-8'))
+                now = (data.get('proxies') or {}).get('GLOBAL', {}).get('now', '')
+                if now and str(now).upper() == 'DIRECT':
+                    return True
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return False
+
+
+def _proxy_url_can_forward(proxy, timeout=4.0):
+    """实际经代理发 HTTPS GET 验证能否取到数据；CONNECT 200 不代表能转发。"""
+    try:
+        import urllib.request
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({'https': proxy, 'http': proxy}))
+        with opener.open('https://www.google.com/generate_204', timeout=timeout) as resp:
+            return 0 < resp.status < 500
+    except Exception:
+        return False
+
+
+def _proxy_can_forward(port):
+    return _proxy_url_can_forward('http://127.0.0.1:{0}'.format(port))
+
+
 def detect_proxy():
-    if os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or os.environ.get('ALL_PROXY'):
-        return os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or os.environ.get('ALL_PROXY')
+    for key in ('HTTPS_PROXY', 'https_proxy', 'ALL_PROXY'):
+        candidate = os.environ.get(key)
+        if candidate and _proxy_url_can_forward(candidate):
+            return candidate
+    if _clash_direct_mode(7897):
+        # 代理软件开着但选中 DIRECT：走它会经过代理端口再直连，无翻墙意义且引入故障点。
+        return ''
     for port in PROXY_PORTS:
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=0.25):
+                if not _proxy_can_forward(port):
+                    continue
                 proxy = 'http://127.0.0.1:{0}'.format(port)
                 os.environ['HTTPS_PROXY'] = proxy
                 os.environ['HTTP_PROXY'] = proxy
@@ -57,11 +107,46 @@ def detect_proxy():
         except OSError:
             continue
     return ''
+
+
+# SEC 实测国内直连稳定（200），经代理反而常出现 SSL EOF；EDGAR 库统一绕过代理。
+# requests/urllib 都遵循 NO_PROXY，保留用户已有的例外项。
+_SEC_HOSTS = ('sec.gov', 'data.sec.gov', 'www.sec.gov', 'efts.sec.gov')
+_existing_no_proxy = [x.strip() for x in os.environ.get('NO_PROXY', '').split(',') if x.strip()]
+os.environ['NO_PROXY'] = ','.join(dict.fromkeys(_existing_no_proxy + list(_SEC_HOSTS)))
+SEC_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def sec_direct():
+    """SEC 调用期间临时清掉代理；edgartools 用独立 httpx manager，不发环境变量。"""
+    saved = {}
+    with SEC_LOCK:
+        try:
+            for key in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy'):
+                if key in os.environ:
+                    saved[key] = os.environ.pop(key)
+            try:
+                from edgar.httpclient import HTTP_MGR
+
+                HTTP_MGR.proxy = None
+                HTTP_MGR._client = None
+            except Exception:
+                pass
+            yield
+        finally:
+            for key, value in saved.items():
+                os.environ[key] = value
+
 # 函数名允许点号分隔的公开子模块路径（如 stock.get_quote_history），每段都不得以下划线开头。
 SAFE_SYMBOL = __import__('re').compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$')
 # 不在启动阶段 import：akshare 首次导入可达数秒，会让 health 探测 6s 超时。
 # health 用 find_spec 快速判定是否安装，真正 import 在调用方法时懒加载。
 LIB_CACHE = {}
+
+# SEC 强制要求 User-Agent 标识；edgartools 在 import 时就读取，必须在模块加载前设置。
+if not os.environ.get('EDGAR_IDENTITY'):
+    os.environ['EDGAR_IDENTITY'] = 'Marvis Local Research clilichu99@gmail.com'
 
 INSTALL_HINT = 'py -3.11 -m pip install -r sidecar/requirements-data.txt'
 
@@ -97,16 +182,22 @@ def edgar_filings(params, forms):
     edgar = load_lib('edgar')
     if edgar is None:
         return missing_lib('edgartools')
+    # SEC 强制要求 User-Agent 标识；edgartools 用 set_identity()，环境变量在此版本不生效。
     try:
-        ticker = params.get('ticker', '')
-        company = edgar.Company(ticker)
-        filings = company.get_filings(form=forms)
-        rows = [{
-            'form': getattr(f, 'form', None),
-            'filingDate': str(getattr(f, 'filing_date', '')),
-            'reportDate': str(getattr(f, 'report_date', '')),
-            'accession': getattr(f, 'accession_number', None),
-        } for f in list(filings)[: int(params.get('limit', 20))]]
+        edgar.set_identity(os.environ.get('EDGAR_IDENTITY') or 'Marvis Local Research clilichu99@gmail.com')
+    except Exception:
+        pass
+    try:
+        with sec_direct():
+            ticker = params.get('ticker', '')
+            company = edgar.Company(ticker)
+            filings = company.get_filings(form=forms)
+            rows = [{
+                'form': getattr(f, 'form', None),
+                'filingDate': str(getattr(f, 'filing_date', '')),
+                'reportDate': str(getattr(f, 'report_date', '')),
+                'accession': getattr(f, 'accession_number', None),
+            } for f in list(filings)[: int(params.get('limit', 20))]]
         return ok({'rows': rows, 'ticker': ticker, 'forms': forms}, 'edgar.filings'), 200
     except Exception as exc:  # noqa: BLE001
         return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
@@ -402,6 +493,36 @@ def call(method, params):
         except Exception as exc:  # noqa: BLE001
             return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 
+    # ── yahooquery：Yahoo 财务/基金/历史，免 Key，需代理 ─────────────────
+    if method in ('yahooquery.history', 'yahooquery.fundamentals'):
+        yq = load_lib('yahooquery')
+        if yq is None:
+            return missing_lib('yahooquery')
+        try:
+            symbol = params.get('symbol', 'AAPL')
+            ticker = yq.Ticker(symbol)
+            if method == 'yahooquery.history':
+                frame = ticker.history(period=params.get('period', '1y'), interval=params.get('interval', '1d'))
+                rows = []
+                for idx, r in frame.iterrows():
+                    raw_date = idx[1] if isinstance(idx, tuple) else getattr(idx, 'date', lambda: idx)()
+                    rows.append({
+                        'date': str(raw_date)[:10],
+                        'open': float(r.get('open', 0) or 0), 'high': float(r.get('high', 0) or 0),
+                        'low': float(r.get('low', 0) or 0), 'close': float(r.get('close', 0) or 0),
+                        'volume': float(r.get('volume', 0) or 0),
+                    })
+                return ok({'rows': rows, 'symbol': symbol,
+                           'caliber': 'Yahoo chart 日线（yahooquery）；非官方接口，需代理'}, method), 200
+            data = ticker.financial_data
+            raw = data.get(symbol) if isinstance(data, dict) else data
+            keys = ('currentPrice', 'targetMeanPrice', 'targetHighPrice', 'targetLowPrice',
+                    'numberOfAnalystOpinions', 'recommendationMean', 'marketCap', 'trailingPE')
+            value = {k: raw.get(k) for k in keys if hasattr(raw, 'get') and k in raw}
+            return ok({'value': value, 'symbol': symbol, 'caliber': 'Yahoo quoteSummary（yahooquery）；非官方接口'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
     # ── AkShare 扩展：期货 / 外汇 / 宏观 / ETF / 可转债，免 Key ──────────
     if method == 'akshare.dataset':
         akshare = load_lib('akshare')
@@ -509,7 +630,9 @@ def call(method, params):
             except Exception as exc:  # noqa: BLE001
                 return fail('UPSTREAM_ERROR', '实例化 {0} 失败: {1}'.format(symbol, type(exc).__name__)), 200
             if not callable(fn):
-                payload = {'value': fn, 'lib': lib_key, 'symbol': symbol, 'caliber': '通用白名单调用（对象属性）'}
+                # 实例对象不可 JSON 序列化：只返回类型摘要，避免侧车 500 / 连接中断。
+                payload = {'value': {'type': type(fn).__name__, 'repr': str(fn)[:200]}, 'lib': lib_key,
+                           'symbol': symbol, 'caliber': '通用白名单调用（对象实例摘要）'}
                 return ok(payload, method), 200
             args, kwargs = [], {}
         try:
@@ -517,7 +640,9 @@ def call(method, params):
             kwargs = params.get('kwargs') or {}
             if not isinstance(args, list) or not isinstance(kwargs, dict):
                 return fail('BAD_REQUEST', 'args 必须是数组、kwargs 必须是对象'), 200
-            result = fn(*args, **kwargs)
+            sec_ctx = sec_direct() if lib_key in ('sec_edgar_downloader', 'edgar') else contextlib.nullcontext()
+            with sec_ctx:
+                result = fn(*args, **kwargs)
             if hasattr(result, 'to_json'):
                 payload = {'rows': rows_of(result)}
             elif isinstance(result, (list, tuple)):
@@ -526,6 +651,11 @@ def call(method, params):
                 payload = {'value': result, 'rows': result.get('data') or result.get('rows') or []}
             else:
                 payload = {'value': result}
+            # 兜底：任何不可序列化的返回值降级成类型摘要，绝不把侧车打挂。
+            try:
+                json.dumps(payload, ensure_ascii=False)
+            except (TypeError, ValueError):
+                payload = {'value': {'type': type(result).__name__, 'repr': str(result)[:200]}}
             payload.update({'lib': lib_key, 'symbol': symbol, 'caliber': '通用白名单调用；参数来自能力清单，不做模拟值'})
             return ok(payload, method), 200
         except Exception as exc:  # noqa: BLE001

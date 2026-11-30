@@ -18,6 +18,7 @@ pysdmx>=1.4.0           # SDMX：IMF / ECB / BIS / OECD
 pytrends>=4.9.2         # Google Trends 搜索热度（非官方）
 yfinance>=0.2.54        # Yahoo 行情 / 财务 / 期权链（非官方，需代理）
 pandas-datareader>=0.10.0  # Fama-French / OECD / Eurostat
+sec-edgar-downloader>=3.0.0  # SEC 原始文件批量下载（edgartools 之外的补位）
 
 # ── 需 Key 源（先装库，填 Key 后启用）────────────────────────────────────
 simfin>=1.0.2           # 标准化财务三表（需免费 Key）

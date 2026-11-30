@@ -22,6 +22,11 @@ const LIB_BY_PROJECT = {
   adata: 'adata',
   efinance: 'efinance',
   yahooquery: 'yahooquery',
+  // 本轮补齐：9 个全球市场项目中可通过通用白名单通道取数的库
+  yfinance: 'yfinance',
+  'pandas-datareader': 'pandas_datareader',
+  'sec-edgar-downloader': 'sec_edgar_downloader',
+  edgartools: 'edgar',
 }
 
 let cache = null

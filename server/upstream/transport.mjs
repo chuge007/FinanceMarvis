@@ -45,16 +45,74 @@ export function probePort(host, port, ms = 350) {
 }
 
 /**
- * 优先级：MARVIS_PROXY > HTTPS_PROXY/ALL_PROXY > 本机常见端口 > 直连。
- * 与 vite.config.ts、desktop/launcher.cjs 完全一致，避免 dev 与 exe 行为分叉。
+ * 实际经代理发一次 HTTPS GET 验证能否取到数据。
+ * 不能只用 CONNECT：Clash 选中 DIRECT/节点不通时 CONNECT 仍返回 200（隧道建了但转发失败）。
+ */
+export function probeCanForward(port, ms = 6000) {
+  return new Promise((resolve) => {
+    const agent = new ConnectProxyAgent(`http://127.0.0.1:${port}`)
+    const req = https.get('https://www.google.com/generate_204', { agent, headers: DEFAULT_HEADERS, timeout: ms }, (res) => {
+      res.resume()
+      resolve(res.statusCode > 0 && res.statusCode < 500)
+    })
+    let done = false
+    const finish = (ok) => { if (!done) { done = true; resolve(ok) } }
+    req.once('timeout', () => { req.destroy(); finish(false) })
+    req.once('error', () => finish(false))
+  })
+}
+
+/** 任意代理 URL 都做一次真实 GET；环境变量里的失效代理必须与本机端口一样被跳过。 */
+export function probeProxyUrl(url, ms = 6000) {
+  return new Promise((resolve) => {
+    try {
+      new URL(url)
+    } catch {
+      resolve(false)
+      return
+    }
+    const agent = new ConnectProxyAgent(url)
+    const req = https.get('https://www.google.com/generate_204', { agent, headers: DEFAULT_HEADERS, timeout: ms }, (res) => {
+      res.resume()
+      resolve(res.statusCode > 0 && res.statusCode < 500)
+    })
+    let done = false
+    const finish = (ok) => { if (!done) { done = true; resolve(ok) } }
+    req.once('timeout', () => { req.destroy(); finish(false) })
+    req.once('error', () => finish(false))
+  })
+}
+
+/** Clash Verge：GLOBAL 选中 DIRECT 时，代理端口等同直连，视为不可用代理。 */
+async function clashIsDirect() {
+  try {
+    const ctrl = await fetch('http://127.0.0.1:9097/proxies', {
+      headers: { Authorization: 'Bearer set-your-secret' },
+      signal: AbortSignal.timeout(800),
+    })
+    if (!ctrl.ok) return false
+    const data = await ctrl.json()
+    const now = data?.proxies?.GLOBAL?.now
+    return !!now && String(now).toUpperCase() === 'DIRECT'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 优先级：MARVIS_PROXY > HTTPS_PROXY/ALL_PROXY > 实测可转发的本机端口 > 直连。
+ * 与 vite.config.ts、desktop/launcher.cjs 的端口顺序一致，但增加了实际转发验证。
  */
 export async function detectProxy(ports = DEFAULT_PORTS) {
   const explicit = process.env.MARVIS_PROXY
-  if (explicit) return { url: explicit, source: 'env' }
+  if (explicit && await probeProxyUrl(explicit)) return { url: explicit, source: 'env' }
   const envProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY
-  if (envProxy) return { url: envProxy, source: 'env' }
+  if (envProxy && await probeProxyUrl(envProxy)) return { url: envProxy, source: 'env' }
+  if (await clashIsDirect()) return { url: '', source: 'clash-direct' }
   for (const port of ports) {
-    if (await probePort('127.0.0.1', port)) return { url: `http://127.0.0.1:${port}`, source: 'detected' }
+    if (await probePort('127.0.0.1', port) && await probeCanForward(port)) {
+      return { url: `http://127.0.0.1:${port}`, source: 'detected' }
+    }
   }
   return { url: '', source: 'none' }
 }

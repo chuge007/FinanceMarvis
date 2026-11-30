@@ -89,7 +89,13 @@ npm run dev
 npm run probe
 ```
 
-输出本机代理、Yahoo 直连/代理、FRED、CBOE、Convex、东财、腾讯、新浪的可用性，并给出处理建议。应用内 `/proxy-status` 返回实际使用的代理；首页数据健康条展开也能看到。
+输出本机代理、Yahoo 直连/代理、FRED、CBOE、Convex、东财、腾讯、新浪的可用性，并给出处理建议。九个全球市场数据项目（yfinance / OpenBB / pandas-datareader / yahooquery / SEC / edgartools / Alpha Vantage / Twelve Data / FMP）的真实取数体检用：
+
+```bash
+npm run probe:global
+```
+
+应用内 `/proxy-status` 返回实际使用的代理；首页数据健康条展开也能看到。
 
 > Clash / Mihomo 订阅导入、端口设置、节点选择与「换了好节点还是慢」的排查，见 [docs/代理与数据源配置_2026-11-26.md](docs/代理与数据源配置_2026-11-26.md)。订阅链接是凭证，不要提交到仓库。
 

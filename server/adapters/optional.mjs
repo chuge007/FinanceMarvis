@@ -75,20 +75,67 @@ export function createFmpClient({ transport, config }) {
     if (!key) return { ok: false, reason: '未配置 FMP_API_KEY' }
     const qs = new URLSearchParams({ ...params, apikey: key }).toString()
     const res = await transport.getJson(`https://financialmodelingprep.com/stable${path}?${qs}`, {
-      viaProxy: true,
+      viaProxy: false,
       timeoutMs: 20_000,
     })
     if (res.status === 402 || res.status === 429) {
       return { ok: false, reason: `配额耗尽（${res.status}），已降级且不重试`, quotaExhausted: true }
     }
     if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` }
+    if (typeof res.json === 'string' && /Restricted Endpoint|not available under your current subscription/i.test(res.json)) {
+      return { ok: false, reason: '当前订阅不含该端点，已降级且不重试', restricted: true }
+    }
+    return { ok: true, data: res.json }
+  }
+  return { available: !!key, get }
+}
+
+/**
+ * Alpha Vantage（S2 Key）：美股/外汇日线与技术指标。
+ * 免费档 25 次/天；"Note"/"Information" 字段是配额提示，按配额耗尽降级不重试。
+ */
+export function createAlphaVantageClient({ transport, config }) {
+  const key = config.keys?.['alpha-vantage']
+  async function get(params = {}) {
+    if (!key) return { ok: false, reason: '未配置 ALPHA_VANTAGE_API_KEY' }
+    const qs = new URLSearchParams({ ...params, apikey: key }).toString()
+    const res = await transport.getJson(`https://www.alphavantage.co/query?${qs}`, {
+      viaProxy: false,
+      timeoutMs: 20_000,
+    })
+    if (res.status === 429) return { ok: false, reason: '配额耗尽（429），已降级且不重试', quotaExhausted: true }
+    if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` }
+    const json = res.json
+    if (json?.Note || json?.Information) return { ok: false, reason: '免费档配额提示，已降级且不重试', quotaExhausted: true }
+    if (json?.['Error Message']) return { ok: false, reason: '上游参数错误' }
+    return { ok: true, data: json }
+  }
+  return { available: !!key, get }
+}
+
+/**
+ * Twelve Data（S2 Key）：全球行情/技术指标/汇率。
+ * 免费档 8 次/分钟；status=error 时按错误码降级，不重试烧配额。
+ */
+export function createTwelveDataClient({ transport, config }) {
+  const key = config.keys?.twelvedata
+  async function get(path, params = {}) {
+    if (!key) return { ok: false, reason: '未配置 TWELVEDATA_API_KEY' }
+    const qs = new URLSearchParams({ ...params, apikey: key }).toString()
+    const res = await transport.getJson(`https://api.twelvedata.com${path}?${qs}`, {
+      viaProxy: false,
+      timeoutMs: 20_000,
+    })
+    if (res.status === 429) return { ok: false, reason: '配额耗尽（429），已降级且不重试', quotaExhausted: true }
+    if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` }
+    if (res.json?.status === 'error') return { ok: false, reason: res.json?.message ?? '上游错误' }
     return { ok: true, data: res.json }
   }
   return { available: !!key, get }
 }
 
 /** 只有配置了 Key 才会被注册进调度（index.mjs 负责过滤）。 */
-export function createOptionalSeries({ tushare, databull, fmp }) {
+export function createOptionalSeries({ tushare, databull, fmp, alphaVantage, twelveData }) {
   const series = []
 
   if (databull?.available) {
@@ -103,7 +150,7 @@ export function createOptionalSeries({ tushare, databull, fmp }) {
         unit: '点',
         caliber: 'DataBull 裸代码口径',
         ttlSec: 900,
-        async fetch(ctx) {
+        async fetch() {
           const res = await databull.get('/cn/index/history', {
             index_code: databull.normalizeSymbol('000001'),
             start_date: databull.normalizeDate('2015-01-01'),
@@ -182,6 +229,55 @@ export function createOptionalSeries({ tushare, databull, fmp }) {
     )
   }
 
+  if (alphaVantage?.available) {
+    series.push(
+      defineSeries({
+        id: 'alpha-vantage:spy-eod',
+        label: '标普 500 ETF SPY（Alpha Vantage 备源）',
+        source: 'alpha-vantage',
+        dataset: 'us:index-kline',
+        market: 'us',
+        freq: 'daily',
+        unit: '美元',
+        caliber: 'Alpha Vantage TIME_SERIES_DAILY 收盘（compact 100 日）；免费档 25 次/天，配额提示立即降级',
+        ttlSec: 86_400,
+        async fetch() {
+          const res = await alphaVantage.get({ function: 'TIME_SERIES_DAILY', symbol: 'SPY', outputsize: 'compact' })
+          if (!res.ok) return []
+          const rows = Object.entries(res.data?.['Time Series (Daily)'] ?? {})
+          return rows
+            .map(([date, v]) => ({ date, value: Number(v['4. close'] ?? v['5. adjusted close']) }))
+            .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.date) && Number.isFinite(p.value))
+            .sort((a, b) => a.date.localeCompare(b.date))
+        },
+      }),
+    )
+  }
+
+  if (twelveData?.available) {
+    series.push(
+      defineSeries({
+        id: 'twelvedata:spy-eod',
+        label: '标普 500 ETF SPY（Twelve Data 备源）',
+        source: 'twelvedata',
+        dataset: 'us:index-kline',
+        market: 'us',
+        freq: 'daily',
+        unit: '美元',
+        caliber: 'Twelve Data /time_series 日线 close；免费档 8 次/分钟，status=error 立即降级',
+        ttlSec: 86_400,
+        async fetch() {
+          const res = await twelveData.get('/time_series', { symbol: 'SPY', interval: '1day', outputsize: 5000 })
+          if (!res.ok || !Array.isArray(res.data?.values)) return []
+          return res.data.values
+            .map((r) => ({ date: String(r.datetime ?? '').slice(0, 10), value: Number(r.close) }))
+            .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.date) && Number.isFinite(p.value))
+            .sort((a, b) => a.date.localeCompare(b.date))
+        },
+      }),
+    )
+  }
+
   return series
 }
 
@@ -199,34 +295,96 @@ function tushareRows(res) {
  * 有 Key 才注册的结构化快照：财务三表 / 指标 / 两融 / 龙虎榜。
  * 全部带 ann_date（公告日）锚点，S4 爬虫源不得顶替这些主源。
  */
-export function createOptionalSnapshots({ tushare }) {
-  if (!tushare?.available) return []
-  const defs = [
-    { id: 'cn:financial-income', label: 'A 股利润表（Tushare）', api: 'income', fields: 'ts_code,ann_date,end_date,revenue,operate_profit,n_income_attr_p', ttlSec: 86_400 },
-    { id: 'cn:financial-balance', label: 'A 股资产负债表（Tushare）', api: 'balance', fields: 'ts_code,ann_date,end_date,total_assets,total_liab,total_hldr_eqy_exc_min_int', ttlSec: 86_400 },
-    { id: 'cn:financial-cashflow', label: 'A 股现金流量表（Tushare）', api: 'cashflow', fields: 'ts_code,ann_date,end_date,net_cash_flows_oper_act,free_cashflow', ttlSec: 86_400 },
-    { id: 'cn:financial-indicator', label: 'A 股财务指标（Tushare）', api: 'fina_indicator', fields: 'ts_code,ann_date,end_date,eps,roe,grossprofit_margin', ttlSec: 86_400 },
-    { id: 'cn:margin-tushare', label: 'A 股两融明细（Tushare 主源）', api: 'margin', fields: 'trade_date,exchange_id,rzye,rzmre,rzche', ttlSec: 86_400 },
-    { id: 'cn:lhb-tushare', label: 'A 股龙虎榜（Tushare 主源）', api: 'top_list', fields: 'trade_date,ts_code,name,close,pct_change,net_amount', ttlSec: 86_400 },
-  ]
-  return defs.map((def) => ({
-    id: def.id,
-    label: def.label,
-    source: 'tushare',
-    ttlSec: def.ttlSec,
-    async fetch() {
-      const params = { ts_code: '000001.SZ' }
-      if (def.api === 'margin') delete params.ts_code
-      const res = await tushare.call(def.api, params, def.fields)
-      const rows = tushareRows(res)
-      if (!rows.length) return { available: false, reason: res.reason ?? `${def.api} 不可得` }
-      const asOf = String(rows[0].ann_date ?? rows[0].trade_date ?? '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3')
-      return {
-        available: true,
-        asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null,
-        rows,
-        caliber: rows[0].ann_date ? 'PIT：以 ann_date 公告日为可得时点' : 'trade_date 口径',
-      }
-    },
-  }))
+function snapshot(id, label, source, ttlSec, fetch) {
+  return { id, label, source, ttlSec, fetch }
+}
+const unavailable = (reason) => ({ available: false, reason })
+const available = (rows, caliber, asOf = null) => ({ available: true, rows, caliber, asOf })
+
+export function createOptionalSnapshots({ tushare, fmp, alphaVantage, twelveData }) {
+  const defs = []
+
+  // Tushare：A 股 PIT 财务三表 / 两融 / 龙虎榜（保留原逻辑）
+  if (tushare?.available) {
+    const tdefs = [
+      { id: 'cn:financial-income', label: 'A 股利润表（Tushare）', api: 'income', fields: 'ts_code,ann_date,end_date,revenue,operate_profit,n_income_attr_p', ttlSec: 86_400 },
+      { id: 'cn:financial-balance', label: 'A 股资产负债表（Tushare）', api: 'balance', fields: 'ts_code,ann_date,end_date,total_assets,total_liab,total_hldr_eqy_exc_min_int', ttlSec: 86_400 },
+      { id: 'cn:financial-cashflow', label: 'A 股现金流量表（Tushare）', api: 'cashflow', fields: 'ts_code,ann_date,end_date,net_cash_flows_oper_act,free_cashflow', ttlSec: 86_400 },
+      { id: 'cn:financial-indicator', label: 'A 股财务指标（Tushare）', api: 'fina_indicator', fields: 'ts_code,ann_date,end_date,eps,roe,grossprofit_margin', ttlSec: 86_400 },
+      { id: 'cn:margin-tushare', label: 'A 股两融明细（Tushare 主源）', api: 'margin', fields: 'trade_date,exchange_id,rzye,rzmre,rzche', ttlSec: 86_400 },
+      { id: 'cn:lhb-tushare', label: 'A 股龙虎榜（Tushare 主源）', api: 'top_list', fields: 'trade_date,ts_code,name,close,pct_change,net_amount', ttlSec: 86_400 },
+    ]
+    for (const def of tdefs) {
+      defs.push(snapshot(def.id, def.label, 'tushare', def.ttlSec, async () => {
+        const params = { ts_code: '000001.SZ' }
+        if (def.api === 'margin') delete params.ts_code
+        const res = await tushare.call(def.api, params, def.fields)
+        const rows = tushareRows(res)
+        if (!rows.length) return unavailable(res.reason ?? `${def.api} 不可得`)
+        const asOf = String(rows[0].ann_date ?? rows[0].trade_date ?? '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3')
+        return available(rows, rows[0].ann_date ? 'PIT：以 ann_date 公告日为可得时点' : 'trade_date 口径',
+          /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null)
+      }))
+    }
+  }
+
+  // FMP：实测可用 —— 行情、利润表、资产负债表、现金流量表（免费 250 次/天）
+  if (fmp?.available) {
+    const fdefs = [
+      { id: 'us:quote-fmp', label: '美股报价（FMP）', path: '/quote', params: { symbol: 'AAPL' }, ttlSec: 900 },
+      { id: 'us:income-fmp', label: '美股利润表（FMP）', path: '/income-statement', params: { symbol: 'AAPL', limit: 5 }, ttlSec: 86_400 },
+      { id: 'us:balance-fmp', label: '美股资产负债表（FMP）', path: '/balance-sheet-statement', params: { symbol: 'AAPL', limit: 5 }, ttlSec: 86_400 },
+      { id: 'us:cashflow-fmp', label: '美股现金流量表（FMP）', path: '/cash-flow-statement', params: { symbol: 'AAPL', limit: 5 }, ttlSec: 86_400 },
+    ]
+    for (const def of fdefs) {
+      defs.push(snapshot(def.id, def.label, 'fmp', def.ttlSec, async () => {
+        const res = await fmp.get(def.path, def.params)
+        if (!res.ok) return unavailable(res.reason)
+        const rows = Array.isArray(res.data) ? res.data : res.data ? [res.data] : []
+        if (!rows.length) return unavailable('上游未返回数据')
+        const asOf = String(rows[0].date ?? rows[0].filingDate ?? '').slice(0, 10)
+        return available(rows, `FMP stable${def.path}；当前订阅口径`, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null)
+      }))
+    }
+  }
+
+  // Twelve Data：实测可用 —— 报价、利润表、分红
+  if (twelveData?.available) {
+    const tdefs = [
+      { id: 'us:quote-twelvedata', label: '美股报价（Twelve Data）', path: '/quote', params: { symbol: 'AAPL' }, ttlSec: 900 },
+      { id: 'us:income-twelvedata', label: '美股利润表（Twelve Data）', path: '/income_statement', params: { symbol: 'AAPL', period: 'annual' }, ttlSec: 86_400 },
+      { id: 'us:dividends-twelvedata', label: '美股分红（Twelve Data）', path: '/dividends', params: { symbol: 'AAPL' }, ttlSec: 86_400 },
+    ]
+    for (const def of tdefs) {
+      defs.push(snapshot(def.id, def.label, 'twelvedata', def.ttlSec, async () => {
+        const res = await twelveData.get(def.path, def.params)
+        if (!res.ok) return unavailable(res.reason)
+        const data = res.data
+        const rows = Array.isArray(data) ? data : Array.isArray(data?.values) ? data.values : data ? [data] : []
+        if (!rows.length) return unavailable('上游未返回数据')
+        const asOf = String(rows[0].datetime ?? rows[0].date ?? '').slice(0, 10)
+        return available(rows, `Twelve Data ${def.path}；免费档 8 次/分钟`, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null)
+      }))
+    }
+  }
+
+  // Alpha Vantage：实测可用 —— CPI、通胀（免费档 25 次/天，配额提示即降级）
+  if (alphaVantage?.available) {
+    const adefs = [
+      { id: 'us:cpi-alpha', label: '美国 CPI（Alpha Vantage）', fn: 'CPI', params: { interval: 'monthly' }, ttlSec: 86_400 },
+      { id: 'us:inflation-alpha', label: '美国通胀（Alpha Vantage）', fn: 'INFLATION', params: {}, ttlSec: 86_400 },
+    ]
+    for (const def of adefs) {
+      defs.push(snapshot(def.id, def.label, 'alpha-vantage', def.ttlSec, async () => {
+        const res = await alphaVantage.get({ function: def.fn, ...def.params })
+        if (!res.ok) return unavailable(res.reason)
+        const rows = Array.isArray(res.data?.data) ? res.data.data : []
+        if (!rows.length) return unavailable('上游未返回数据')
+        const asOf = String(rows[0].date ?? '').slice(0, 10)
+        return available(rows, `Alpha Vantage ${def.fn}；免费档 25 次/天`, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null)
+      }))
+    }
+  }
+
+  return defs
 }

@@ -123,6 +123,24 @@ export const SERIES = [
     },
   }),
 
+  // ── yahooquery：SPY EOD，与 yfinance 交叉核对 ──────────────────────────
+  defineSeries({
+    id: 'yq:spy-eod',
+    label: 'SPY 日线（yahooquery 备源）',
+    source: 'sidecar-data',
+    dataset: 'us:eod',
+    market: 'us',
+    freq: 'daily',
+    unit: '美元',
+    caliber: 'Yahoo chart 日线（yahooquery）；与 yfinance / FMP 交叉核对后才可换主',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('yahooquery.history', { symbol: 'SPY', period: '2y' })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'close')
+    },
+  }),
+
   // ── Google Trends：BTC 搜索热度（情绪代理，非官方）────────────────────
   defineSeries({
     id: 'trends:bitcoin',
@@ -171,6 +189,17 @@ export const SNAPSHOTS = [
       const res = await ctx.dataSidecar.call('edgar.filings', { ticker: 'AAPL', limit: 10 })
       if (!res.ok) return { available: false, reason: res.error?.message ?? 'EDGAR 不可得' }
       return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [] }
+    },
+  },
+  {
+    id: 'us:quote-yahooquery',
+    label: '美股一致预期摘要（yahooquery）',
+    source: 'sidecar-data',
+    ttlSec: 21_600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('yahooquery.fundamentals', { symbol: 'AAPL' })
+      if (!res.ok) return { available: false, reason: res.error?.message ?? 'yahooquery 不可得' }
+      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: [], value: res.result?.value ?? {}, caliber: res.result?.caliber }
     },
   },
   {

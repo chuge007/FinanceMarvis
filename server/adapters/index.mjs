@@ -12,13 +12,15 @@ import { SNAPSHOTS as CBOE_SNAPSHOTS } from './cboe.mjs'
 import { NYFED_SERIES, WORLDBANK_SERIES, CFTC_SNAPSHOTS, JGB_SERIES } from './macroGlobal.mjs'
 import { SNAPSHOTS as WSCN_SNAPSHOTS } from './wscnCalendar.mjs'
 import { BIS_SERIES, GLOBAL_INDEX_SERIES, SNAPSHOTS as GLOBAL_SNAPSHOTS } from './globalExtra.mjs'
-import { createTushareClient, createDataBullClient, createFmpClient, createOptionalSeries, createOptionalSnapshots } from './optional.mjs'
+import { createTushareClient, createDataBullClient, createFmpClient, createAlphaVantageClient, createTwelveDataClient, createOptionalSeries, createOptionalSnapshots } from './optional.mjs'
 import { SERIES as SIDECAR_SERIES, SNAPSHOTS as SIDECAR_SNAPSHOTS } from './dataSidecar.mjs'
 
 export function buildAdapters({ transport, config, log }) {
   const tushare = createTushareClient({ transport, config, log })
   const databull = createDataBullClient({ transport, config })
   const fmp = createFmpClient({ transport, config })
+  const alphaVantage = createAlphaVantageClient({ transport, config })
+  const twelveData = createTwelveDataClient({ transport, config })
 
   // ConvexTrade 的公开 API 已下线（2026-11-26 实测 404 Application not found），
   // 不再作为镜像源注册；宏观序列以 FRED 为主、财政部为备。
@@ -36,7 +38,7 @@ export function buildAdapters({ transport, config, log }) {
     ...SIDECAR_SERIES,
   ]
 
-  const optionalSeries = config.profile === 'lean' ? [] : createOptionalSeries({ tushare, databull, fmp })
+  const optionalSeries = config.profile === 'lean' ? [] : createOptionalSeries({ tushare, databull, fmp, alphaVantage, twelveData })
 
   const series = [...baseSeries, ...optionalSeries]
   // 东财 push2 系接口在当前网络被重置（socket hang up），指数与快照已由腾讯承接；
@@ -48,7 +50,7 @@ export function buildAdapters({ transport, config, log }) {
     ...WSCN_SNAPSHOTS,
     ...GLOBAL_SNAPSHOTS,
     ...SIDECAR_SNAPSHOTS,
-    ...(config.profile === 'lean' ? [] : createOptionalSnapshots({ tushare })),
+    ...(config.profile === 'lean' ? [] : createOptionalSnapshots({ tushare, fmp, alphaVantage, twelveData })),
   ]
 
   const capabilities = [
@@ -84,15 +86,15 @@ export function buildAdapters({ transport, config, log }) {
     },
     {
       id: 'alpha-vantage',
-      label: 'Alpha Vantage（S2 Key，登记）',
-      available: false,
-      hint: '能力已在「全景」登记；如需入链请自备 Key 并走 FMP 同类通道',
+      label: 'Alpha Vantage（S2 Key，美股 EOD 备源）',
+      available: alphaVantage.available,
+      hint: alphaVantage.available ? '已启用；免费档 25 次/天，配额提示立即降级' : '在设置里填入 ALPHA_VANTAGE_API_KEY 后启用',
     },
     {
       id: 'twelvedata',
-      label: 'Twelve Data（S2 Key，登记）',
-      available: false,
-      hint: '能力已在「全景」登记；如需入链请自备 Key 并走 FMP 同类通道',
+      label: 'Twelve Data（S2 Key，全球行情备源）',
+      available: twelveData.available,
+      hint: twelveData.available ? '已启用；免费档 8 次/分钟，status=error 立即降级' : '在设置里填入 TWELVEDATA_API_KEY 后启用',
     },
     {
       id: 'nasdaq-data-link',

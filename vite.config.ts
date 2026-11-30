@@ -32,14 +32,50 @@ function probePort(host: string, port: number, ms = 350): Promise<boolean> {
   })
 }
 
-/** 优先级：MARVIS_PROXY > HTTPS_PROXY/ALL_PROXY > 本机常见端口 > 直连。 */
+/** 实际经代理发 HTTPS GET 验证：CONNECT 返回 200 不代表能转发（Clash DIRECT/节点不通时隧道建了但取不到数据）。 */
+function canForwardUrl(url: string, ms = 6000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const agent = new HttpsProxyAgent(url)
+    const req = https.get('https://www.google.com/generate_204', { agent, timeout: ms }, (res) => {
+      res.resume()
+      resolve(res.statusCode !== undefined && res.statusCode > 0 && res.statusCode < 500)
+    })
+    let done = false
+    const finish = (ok: boolean) => { if (!done) { done = true; resolve(ok) } }
+    req.once('timeout', () => { req.destroy(); finish(false) })
+    req.once('error', () => finish(false))
+  })
+}
+
+function canForward(port: number, ms = 6000): Promise<boolean> {
+  return canForwardUrl(`http://127.0.0.1:${port}`, ms)
+}
+
+/** Clash Verge GLOBAL 选中 DIRECT 时，代理端口等同直连，视为不可用代理。 */
+async function clashIsDirect(): Promise<boolean> {
+  try {
+    const ctrl = await fetch('http://127.0.0.1:9097/proxies', {
+      headers: { Authorization: 'Bearer set-your-secret' },
+      signal: AbortSignal.timeout(800),
+    })
+    if (!ctrl.ok) return false
+    const data = await ctrl.json() as { proxies?: { GLOBAL?: { now?: string } } }
+    const now = data?.proxies?.GLOBAL?.now
+    return !!now && now.toUpperCase() === 'DIRECT'
+  } catch { return false }
+}
+
+/** 优先级：MARVIS_PROXY > HTTPS_PROXY/ALL_PROXY > 实测可转发端口 > 直连。 */
 async function detectProxy(): Promise<{ url: string; source: 'env' | 'detected' | 'none' }> {
   const explicit = process.env.MARVIS_PROXY
-  if (explicit) return { url: explicit, source: 'env' }
+  if (explicit && await canForwardUrl(explicit)) return { url: explicit, source: 'env' }
   const envProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY
-  if (envProxy) return { url: envProxy, source: 'env' }
+  if (envProxy && await canForwardUrl(envProxy)) return { url: envProxy, source: 'env' }
+  if (await clashIsDirect()) return { url: '', source: 'none' }
   for (const port of PROXY_PORTS) {
-    if (await probePort('127.0.0.1', port)) return { url: `http://127.0.0.1:${port}`, source: 'detected' }
+    if (await probePort('127.0.0.1', port) && await canForward(port)) {
+      return { url: `http://127.0.0.1:${port}`, source: 'detected' }
+    }
   }
   return { url: '', source: 'none' }
 }
