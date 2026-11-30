@@ -11,7 +11,8 @@
     "serve": "node server/index.mjs",
     "gen:registry": "node scripts/gen-source-registry.mjs",
     "probe": "node scripts/probe-sources.mjs",
-    "probe:global": "node scripts/probe-global-sources.mjs"
+    "probe:global": "node scripts/probe-global-sources.mjs",
+    "dump:global": "node scripts/dump-global-data.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",
