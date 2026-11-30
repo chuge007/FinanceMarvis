@@ -16,6 +16,7 @@ const ResearchLabPage = lazy(() => import('./modules/research/ResearchPage').the
 const CalendarPage = lazy(() => import('./modules/calendar/CalendarPage').then((m) => ({ default: m.CalendarPage })));
 const PortfolioPage = lazy(() => import('./modules/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioPage })));
 const DataCatalogPage = lazy(() => import('./modules/catalog/DataCatalogPage').then((m) => ({ default: m.DataCatalogPage })));
+const DataHistoryPage = lazy(() => import('./modules/catalog/DataHistoryPage').then((m) => ({ default: m.DataHistoryPage })));
 const UniversePage = lazy(() => import('./modules/catalog/UniversePage').then((m) => ({ default: m.UniversePage })));
 const StrategyLabPage = lazy(() => import('./modules/strategy/StrategyLabPage').then((m) => ({ default: m.StrategyLabPage })));
 const ResearchPage = lazy(() => import('./modules/v4/ResearchPage').then((m) => ({ default: m.ResearchPage })));
@@ -44,6 +45,7 @@ const NAV: { id: PrimaryTab; label: string; hint: string }[] = [
   { id: 'decide', label: '决策', hint: '观察、资金流、工具箱、持仓与复盘' },
   { id: 'portfolio', label: '组合', hint: '持仓、收益归因与风险限额' },
   { id: 'catalog', label: '数据', hint: '本地历史库全部序列与快照' },
+  { id: 'history', label: '走势库', hint: '全部可取数据的历史曲线，每项一张图' },
   { id: 'universe', label: '全景', hint: '26 个开源项目的全部功能、数据与去重裁决' },
   { id: 'strategy-lab', label: '策略台', hint: '回测与绩效框架的完整能力，只做本地研究' },
   { id: 'archive', label: '档案', hint: '数据血缘、指标字典、抓取日志' },
@@ -184,6 +186,7 @@ export const App = memo(function App() {
               {group === 'decide' && <DecidePage initialTab={activeTab} />}
               {group === 'portfolio' && <PortfolioPage />}
               {group === 'catalog' && <DataCatalogPage />}
+              {group === 'history' && <DataHistoryPage />}
               {group === 'universe' && <UniversePage />}
               {group === 'strategy-lab' && <StrategyLabPage />}
               {group === 'archive' && <ArchivePage />}

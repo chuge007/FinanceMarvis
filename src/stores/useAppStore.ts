@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type Market = 'US' | 'CN';
 /** 五个一级入口：今日（结论）→ 地形（位置）→ 研究（结构）→ 决策（动作）→ 档案（血缘）。 */
-export type PrimaryTab = 'today' | 'radar' | 'terminal' | 'home' | 'research' | 'research-lab' | 'calendar' | 'decide' | 'portfolio' | 'catalog' | 'universe' | 'strategy-lab' | 'archive';
+export type PrimaryTab = 'today' | 'radar' | 'terminal' | 'home' | 'research' | 'research-lab' | 'calendar' | 'decide' | 'portfolio' | 'catalog' | 'history' | 'universe' | 'strategy-lab' | 'archive';
 
 /** 保留旧页面 id，避免已存在的组件在迁移期编译失败；新导航只暴露五个入口。 */
 export type ModuleTab =
@@ -33,6 +33,7 @@ const GROUP: Record<ModuleTab, PrimaryTab> = {
   decide: 'decide',
   portfolio: 'portfolio',
   catalog: 'catalog',
+  history: 'history',
   universe: 'universe',
   'strategy-lab': 'strategy-lab',
   archive: 'archive',
