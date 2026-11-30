@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LIB_NAMES = (
     'akshare', 'edgar', 'ccxt', 'baostock', 'efinance', 'yahooquery', 'adata',
     'wbgapi', 'pysdmx', 'pytrends', 'yfinance', 'pandas_datareader', 'simfin', 'fredapi',
+    'backtrader', 'empyrical', 'pyfolio', 'vectorbt', 'rqalpha', 'vnpy', 'freqtrade', 'openbb',
 )
 
 # 通用调用的严格白名单：只允许已装库的数据模块；禁止内建/系统/子进程/文件类模块。
@@ -41,6 +42,15 @@ ALLOWED_LIBS = {
     'ccxt': 'ccxt',
     'edgar': 'edgar',               # edgartools：SEC 10-K/10-Q/13F/Form4、持仓、事件
     'sec_edgar_downloader': 'sec_edgar_downloader',  # SEC 原始文件批量下载
+    # 研究/回测框架：隔离安装在 runtime/research-libs，仅用于本地研究，不作为行情源。
+    'backtrader': 'backtrader',
+    'empyrical': 'empyrical',
+    'pyfolio': 'pyfolio',
+    'vectorbt': 'vectorbt',
+    'rqalpha': 'rqalpha',
+    'vnpy': 'vnpy',
+    'freqtrade': 'freqtrade',
+    'openbb': 'openbb',
 }
 
 # 出海源代理：与 Node transport 同端口顺序；探测到后设置环境变量供 requests/yfinance 使用。

@@ -1,0 +1,13 @@
+# 研究/回测框架（可选，隔离安装，不进入数据侧车主运行时）
+# 安装：
+#   runtime\python312\python.exe -m pip install --target runtime\research-libs -r sidecar\requirements-research.txt
+#
+# 这些不是行情数据源；只用于本地研究、回测与绩效分析。
+backtrader>=1.9.78.123
+empyrical-reloaded>=0.10.2   # 原 empyrical 在 Python 3.12 构建失败
+pyfolio-reloaded>=0.10.0     # 原 pyfolio 同上
+vectorbt>=0.27.0
+freqtrade>=2025.1
+rqalpha>=6.0.0
+vnpy>=3.9.0
+openbb>=4.0.0

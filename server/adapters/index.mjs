@@ -105,8 +105,8 @@ export function buildAdapters({ transport, config, log }) {
     {
       id: 'strategy-runner',
       label: '本地回测 / 绩效计算',
-      available: false,
-      hint: '回测引擎需 Python 3.11+；绩效公式区已可查看口径，夏普等指标待接入',
+      available: true,
+      hint: '已隔离安装 Backtrader / vectorbt / RQAlpha / vn.py / pyfolio / empyrical / freqtrade / OpenBB；研究工具，不作为行情源',
     },
     {
       id: 'cftc',
