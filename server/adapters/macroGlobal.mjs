@@ -77,10 +77,10 @@ export const WORLDBANK_SERIES = WB_INDICATORS.flatMap((ind) =>
 
 // ── CFTC 持仓报告（COT）─────────────────────────────────────
 const COT_MARKETS = [
-  { key: 'GOLD', id: 'gold', label: '黄金' },
-  { key: 'S&P 500', id: 'spx', label: '标普 500' },
-  { key: '10-YEAR U.S. TREASURY NOTES', id: 'ust10y', label: '10Y 美债' },
-  { key: 'U.S. DOLLAR INDEX', id: 'dxy', label: '美元指数' },
+  { key: 'GOLD - COMMODITY EXCHANGE INC.', id: 'gold', label: '黄金' },
+  { key: 'E-MINI S&P 500 - CHICAGO MERCANTILE EXCHANGE', id: 'spx', label: '标普 500' },
+  { key: '10-YEAR U.S. TREASURY NOTES - CHICAGO BOARD OF TRADE', id: 'ust10y', label: '10Y 美债' },
+  { key: 'U.S. DOLLAR INDEX - ICE FUTURES U.S.', id: 'dxy', label: '美元指数' },
 ]
 
 export const CFTC_SNAPSHOTS = [
@@ -90,24 +90,30 @@ export const CFTC_SNAPSHOTS = [
     source: 'cftc',
     ttlSec: 21_600,
     async fetch(ctx) {
-      const url =
-        'https://publicreporting.cftc.gov/resource/6dca-aqww.json' +
-        '?$limit=800&$order=report_date_as_yyyy_mm_dd DESC'
+      const where = COT_MARKETS.map((m) => `market_and_exchange_names='${m.key.replace(/'/g, "''")}'`).join(' OR ')
+      const qs = new URLSearchParams({
+        $limit: '4000',
+        $order: 'report_date_as_yyyy_mm_dd DESC',
+        $select: 'market_and_exchange_names,report_date_as_yyyy_mm_dd,noncomm_positions_long_all,noncomm_positions_short_all,open_interest_all',
+        $where: where,
+      }).toString()
+      const url = `https://publicreporting.cftc.gov/resource/6dca-aqww.json?${qs}`
       // Socrata 对匿名请求会返回 403（限流/风控），有 app token 时带上才能稳定取数。
       const headers = { accept: 'application/json' }
       if (ctx.config?.keys?.cftc) headers['X-App-Token'] = ctx.config.keys.cftc
-      const res = await ctx.transport.getJson(url, { viaProxy: false, timeoutMs: 20_000, headers })
+      // 本机直连 CFTC 会 403；实测经本机出海代理 + App Token 可 200。
+      const res = await ctx.transport.getJson(url, { viaProxy: true, timeoutMs: 20_000, headers })
       if (res.status === 403) {
         return {
           available: false,
-          reason: 'CFTC 拒绝匿名请求（403），配置 CFTC_APP_TOKEN 后启用',
+          reason: 'CFTC 拒绝请求（403），请检查出海代理与 CFTC_APP_TOKEN',
         }
       }
       if (!Array.isArray(res.json)) return { available: false, reason: `CFTC 返回 ${res.status || '不可达'}` }
       const byMarket = {}
       for (const row of res.json) {
         const name = String(row.market_and_exchange_names ?? '')
-        const hit = COT_MARKETS.find((m) => name.includes(m.key))
+        const hit = COT_MARKETS.find((m) => name === m.key)
         if (!hit) continue
         const date = String(row.report_date_as_yyyy_mm_dd ?? '').slice(0, 10)
         const long = Number(row.noncomm_positions_long_all)
