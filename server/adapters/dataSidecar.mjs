@@ -175,6 +175,40 @@ export const SERIES = [
     },
   }),
 
+  // ── 通达信 TCP：服务器可达时补 A 股日线 ─────────────────────────────
+  defineSeries({
+    id: 'mootdx:000001-kline',
+    label: '平安银行日线（mootdx 备源）',
+    source: 'sidecar-data',
+    dataset: 'cn:index-kline',
+    market: 'cn',
+    freq: 'daily',
+    unit: '元',
+    caliber: 'mootdx/TDX 日线；本机网络需允许通达信行情服务器，否则显示缺',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('mootdx.kline', { symbol: '000001', limit: 800 })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'close')
+    },
+  }),
+  defineSeries({
+    id: 'pytdx:000001-kline',
+    label: '平安银行日线（pytdx 备源）',
+    source: 'sidecar-data',
+    dataset: 'cn:index-kline',
+    market: 'cn',
+    freq: 'daily',
+    unit: '元',
+    caliber: 'pytdx/TDX 日线；本机网络需允许通达信行情服务器，否则显示缺',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('pytdx.kline', { symbol: '000001', limit: 800 })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'close')
+    },
+  }),
+
   // ── Google Trends：BTC 搜索热度（情绪代理，非官方）────────────────────
   defineSeries({
     id: 'trends:bitcoin',

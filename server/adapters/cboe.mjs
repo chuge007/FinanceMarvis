@@ -6,6 +6,7 @@
  */
 
 const URL_DAILY = 'https://www.cboe.com/markets/us/options/market-statistics/daily/'
+const URL_WEEKLY = 'https://www.cboe.com/available_weeklys/get_csv_download/'
 
 const RATIO_LABELS = {
   'EQUITY PUT/CALL RATIO': 'Equity P/C',
@@ -37,7 +38,7 @@ function parseTriplet(flat, name) {
   if (start < 0) return null
   const slice = flat.slice(start, start + 1200)
   const nums = slice
-    .split(/[,{}\[\]"]+/)
+    .split(/[^\d.-]+/)
     .map((s) => Number(s.replace(/,/g, '')))
     .filter((n) => Number.isFinite(n))
   if (nums.length < 3) return null
@@ -73,6 +74,36 @@ export const SNAPSHOTS = [
         volume,
         asOf: new Date().toISOString().slice(0, 10),
         reason: ok ? undefined : 'CBOE 页面结构变化，未解析到 Put/Call',
+      }
+    },
+  },
+  {
+    id: 'us:options-expirations',
+    label: 'CBOE 期权到期日历',
+    source: 'cboe',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.transport.getText(URL_WEEKLY, { viaProxy: false, timeoutMs: 15_000 })
+      if (res.status < 200 || res.status >= 300 || !res.text) {
+        return { available: false, reason: `CBOE 到期日历返回 ${res.status || '不可达'}` }
+      }
+      const lines = res.text.split(/\r?\n/).filter((line) => line.trim())
+      const rows = []
+      for (const line of lines.slice(1)) {
+        const cells = (line.match(/"([^"]*)"/g) ?? []).map((s) => s.slice(1, -1))
+        if (cells.length < 2) continue
+        const expiries = cells.slice(1).filter(Boolean).map((raw) => {
+          const m = /^(\d{2})\/(\d{2})\/(\d{2})$/.exec(raw.trim())
+          return m ? `20${m[3]}-${m[1]}-${m[2]}` : raw
+        })
+        rows.push({ category: cells[0], expiries })
+      }
+      return {
+        available: rows.length > 0,
+        rows,
+        asOf: new Date().toISOString().slice(0, 10),
+        caliber: 'CBOE Available Weeklys CSV；到期日按 MM/DD/YY 转 ISO',
+        reason: rows.length ? undefined : 'CSV 结构变化，未解析到到期日',
       }
     },
   },

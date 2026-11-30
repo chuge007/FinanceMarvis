@@ -100,6 +100,9 @@ export function loadConfig(overrides = {}) {
       simfin: process.env.SIMFIN_API_KEY || fileKeys.SIMFIN_API_KEY || '',
       fred: process.env.FRED_API_KEY || fileKeys.FRED_API_KEY || '',
       eodhd: process.env.EODHD_API_KEY || fileKeys.EODHD_API_KEY || '',
+      coinglass: process.env.COINGLASS_API_KEY || fileKeys.COINGLASS_API_KEY || '',
+      epfr: process.env.EPFR_API_KEY || fileKeys.EPFR_API_KEY || '',
+      iif: process.env.IIF_API_KEY || fileKeys.IIF_API_KEY || '',
     },
     /** 可选客户端探测地址 */
     clients: {

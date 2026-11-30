@@ -74,6 +74,21 @@ const CHANNELS = [
     scope: '60+ 交易所 EOD / 基本面 / 宏观（无 GitHub 仓库，HTTP 直连）',
     env: 'EODHD_API_KEY', endpoint: 'https://eodhd.com/api',
   },
+  {
+    id: 'coinglass', key: 'coinglass', label: 'CoinGlass',
+    scope: '加密未平仓 / 资金费率 / 爆仓；凭证登记，尚未建取数适配器',
+    env: 'COINGLASS_API_KEY', endpoint: 'https://open-api.coinglass.com',
+  },
+  {
+    id: 'epfr', key: 'epfr', label: 'EPFR',
+    scope: '全球基金资金流；凭证登记，数据多为付费',
+    env: 'EPFR_API_KEY', endpoint: '',
+  },
+  {
+    id: 'iif', key: 'iif', label: 'IIF',
+    scope: '全球资本流动；凭证登记，需登录/付费',
+    env: 'IIF_API_KEY', endpoint: '',
+  },
 ]
 
 function masked(key) {

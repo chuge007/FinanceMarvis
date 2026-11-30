@@ -19,6 +19,8 @@ pytrends>=4.9.2         # Google Trends 搜索热度（非官方）
 yfinance>=0.2.54        # Yahoo 行情 / 财务 / 期权链（非官方，需代理）
 pandas-datareader>=0.10.0  # Fama-French / OECD / Eurostat
 sec-edgar-downloader>=3.0.0  # SEC 原始文件批量下载（edgartools 之外的补位）
+pytdx>=1.72                 # 通达信 TCP 行情（需本机网络允许直连行情服务器）
+mootdx>=0.11.7              # mootdx 封装（同上，服务器不可达时显示缺）
 
 # ── 需 Key 源（先装库，填 Key 后启用）────────────────────────────────────
 simfin>=1.0.2           # 标准化财务三表（需免费 Key）

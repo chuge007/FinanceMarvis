@@ -577,6 +577,46 @@ def call(method, params):
         except Exception as exc:  # noqa: BLE001
             return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 
+    # ── mootdx / pytdx：通达信 TCP 行情，服务器可达时才返回数据 ────────
+    if method in ('mootdx.kline', 'pytdx.kline'):
+        try:
+            symbol = str(params.get('symbol', '000001'))
+            limit = int(params.get('limit', 800))
+            if method == 'mootdx.kline':
+                from mootdx.quotes import Quotes
+                with sec_direct():
+                    client = Quotes.factory(market='std')
+                    frame = client.bars(symbol=symbol, frequency=9, offset=limit)
+                if frame is None or len(frame) == 0:
+                    return fail('UPSTREAM_ERROR', 'mootdx 未返回日线（行情服务器不可达）'), 200
+                date_col = next((c for c in ('datetime', 'date', 'time') if c in frame.columns), None)
+                rows = []
+                for _, item in frame.iterrows():
+                    rows.append({
+                        'date': str(item.get(date_col, ''))[:10],
+                        'close': float(item.get('close', 0) or 0),
+                    })
+                return ok({'rows': rows, 'symbol': symbol,
+                           'caliber': 'mootdx/TDX 日线；服务器不可达时显示缺'}, method), 200
+            from pytdx.hq import TdxHq_API
+            host = str(params.get('host', '119.147.212.81'))
+            port = int(params.get('port', 7709))
+            api = TdxHq_API()
+            with sec_direct():
+                connected = api.connect(host, port)
+                if not connected:
+                    return fail('UPSTREAM_ERROR', 'pytdx 行情服务器不可达'), 200
+                try:
+                    raw = api.get_security_bars(9, 0, symbol, 0, limit) or []
+                finally:
+                    api.disconnect()
+            rows = [{'date': str(x.get('datetime', ''))[:10],
+                     'close': float(x.get('close', 0) or 0)} for x in raw]
+            return ok({'rows': rows, 'symbol': symbol,
+                       'caliber': 'pytdx/TDX 日线；服务器不可达时显示缺'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
     # ── AkShare 扩展：期货 / 外汇 / 宏观 / ETF / 可转债，免 Key ──────────
     if method == 'akshare.dataset':
         akshare = load_lib('akshare')

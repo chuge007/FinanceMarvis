@@ -35,6 +35,7 @@ const ALLOWED = new Set([
   'yfinance.history', 'yfinance.fundamentals',
   'yahooquery.history', 'yahooquery.fundamentals',
   'efinance.stock_history', 'efinance.fund_history',
+  'mootdx.kline', 'pytdx.kline',
   'akshare.dataset',
   'simfin.load', 'pandas_reader.famafrench',
   'python.call',
