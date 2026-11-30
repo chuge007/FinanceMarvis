@@ -11,6 +11,7 @@ const PATH = '/graph/fredgraph.csv'
 /** @type {Array<{id:string,label:string,unit:string,freq:string,dataset:string}>} */
 const CATALOG = [
   // 利率与真实利率
+  { id: 'DGS3MO', label: '3M 美债收益率', unit: '%', freq: 'daily', dataset: 'us:rates' },
   { id: 'DGS2', label: '2Y 美债收益率', unit: '%', freq: 'daily', dataset: 'us:rates' },
   { id: 'DGS10', label: '10Y 美债收益率', unit: '%', freq: 'daily', dataset: 'us:rates' },
   { id: 'DGS30', label: '30Y 美债收益率', unit: '%', freq: 'daily', dataset: 'us:rates' },
@@ -31,18 +32,25 @@ const CATALOG = [
   { id: 'UNRATE', label: '失业率', unit: '%', freq: 'monthly', dataset: 'us:employment' },
   { id: 'ICSA', label: '初请失业金', unit: '人', freq: 'weekly', dataset: 'us:employment' },
   { id: 'JTSJOL', label: '职位空缺', unit: '千人', freq: 'monthly', dataset: 'us:employment' },
+  { id: 'CES0500000003', label: '平均时薪', unit: '美元/小时', freq: 'monthly', dataset: 'us:employment' },
   // 增长与消费
   { id: 'WEI', label: '周度经济指数 WEI', unit: 'index', freq: 'weekly', dataset: 'us:growth' },
   { id: 'CFNAI', label: '芝加哥联储全国活动指数', unit: 'index', freq: 'monthly', dataset: 'us:growth' },
+  { id: 'A191RL1Q225SBEA', label: '实际 GDP 环比折年率', unit: '%', freq: 'quarterly', dataset: 'us:growth' },
+  { id: 'GDP', label: '名义 GDP', unit: '十亿美元', freq: 'quarterly', dataset: 'us:growth' },
   { id: 'RSAFS', label: '零售销售', unit: '百万美元', freq: 'monthly', dataset: 'us:consumption' },
   { id: 'UMCSENT', label: '密歇根消费者信心', unit: 'index', freq: 'monthly', dataset: 'us:consumption' },
   // 流动性
   { id: 'RRPONTSYD', label: '隔夜逆回购 RRP', unit: '十亿美元', freq: 'daily', dataset: 'us:liquidity' },
   { id: 'WTREGEN', label: '财政部一般账户 TGA', unit: '十亿美元', freq: 'weekly', dataset: 'us:liquidity' },
   { id: 'WALCL', label: '美联储资产负债表', unit: '百万美元', freq: 'weekly', dataset: 'us:liquidity' },
+  { id: 'WRESBAL', label: '银行准备金', unit: '百万美元', freq: 'weekly', dataset: 'us:liquidity' },
+  { id: 'M1SL', label: 'M1 货币供应', unit: '十亿美元', freq: 'monthly', dataset: 'us:liquidity' },
+  { id: 'M2SL', label: 'M2 货币供应', unit: '十亿美元', freq: 'monthly', dataset: 'us:liquidity' },
   // 金融条件与信用
   { id: 'NFCI', label: '芝加哥联储金融条件', unit: 'index', freq: 'weekly', dataset: 'us:financial-conditions' },
   { id: 'BAMLH0A0HYM2', label: '高收益债 OAS', unit: '%', freq: 'daily', dataset: 'us:credit-spread' },
+  { id: 'BAMLC0A0CM', label: '投资级公司债 OAS', unit: '%', freq: 'daily', dataset: 'us:credit-spread' },
   { id: 'VIXCLS', label: 'VIX 收盘', unit: 'index', freq: 'daily', dataset: 'us:volatility' },
   // 商品与汇率
   { id: 'DCOILWTICO', label: 'WTI 原油现货', unit: '美元/桶', freq: 'daily', dataset: 'commodity:energy' },

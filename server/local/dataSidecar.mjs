@@ -34,6 +34,7 @@ const ALLOWED = new Set([
   'pytrends.interest',
   'yfinance.history', 'yfinance.fundamentals',
   'yahooquery.history', 'yahooquery.fundamentals',
+  'efinance.stock_history', 'efinance.fund_history',
   'akshare.dataset',
   'simfin.load', 'pandas_reader.famafrench',
   'python.call',

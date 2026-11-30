@@ -90,8 +90,12 @@ def _proxy_can_forward(port):
 def detect_proxy():
     for key in ('HTTPS_PROXY', 'https_proxy', 'ALL_PROXY'):
         candidate = os.environ.get(key)
-        if candidate and _proxy_url_can_forward(candidate):
+        if not candidate:
+            continue
+        if _proxy_url_can_forward(candidate):
             return candidate
+        # 失效的环境变量代理必须清掉，否则 requests 仍会拿它打国内直连源。
+        os.environ.pop(key, None)
     if _clash_direct_mode(7897):
         # 代理软件开着但选中 DIRECT：走它会经过代理端口再直连，无翻墙意义且引入故障点。
         return ''
@@ -111,9 +115,13 @@ def detect_proxy():
 
 # SEC 实测国内直连稳定（200），经代理反而常出现 SSL EOF；EDGAR 库统一绕过代理。
 # requests/urllib 都遵循 NO_PROXY，保留用户已有的例外项。
-_SEC_HOSTS = ('sec.gov', 'data.sec.gov', 'www.sec.gov', 'efts.sec.gov')
-_existing_no_proxy = [x.strip() for x in os.environ.get('NO_PROXY', '').split(',') if x.strip()]
-os.environ['NO_PROXY'] = ','.join(dict.fromkeys(_existing_no_proxy + list(_SEC_HOSTS)))
+# SEC 与东财实测国内直连稳定，经代理会 SSL EOF / RemoteDisconnected。
+_DIRECT_HOSTS = ('sec.gov', 'data.sec.gov', 'www.sec.gov', 'efts.sec.gov',
+                 'eastmoney.com', 'push2.eastmoney.com', 'push2his.eastmoney.com', 'fund.eastmoney.com')
+_existing_no_proxy = [x.strip() for x in os.environ.get('NO_PROXY', os.environ.get('no_proxy', '')).split(',') if x.strip()]
+_no_proxy_value = ','.join(dict.fromkeys(_existing_no_proxy + list(_DIRECT_HOSTS)))
+os.environ['NO_PROXY'] = _no_proxy_value
+os.environ['no_proxy'] = _no_proxy_value
 SEC_LOCK = threading.Lock()
 
 
@@ -520,6 +528,52 @@ def call(method, params):
                     'numberOfAnalystOpinions', 'recommendationMean', 'marketCap', 'trailingPE')
             value = {k: raw.get(k) for k in keys if hasattr(raw, 'get') and k in raw}
             return ok({'value': value, 'symbol': symbol, 'caliber': 'Yahoo quoteSummary（yahooquery）；非官方接口'}, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+    # ── efinance：A 股个股 / 基金历史，免 Key，国内直连 ────────────────
+    if method in ('efinance.stock_history', 'efinance.fund_history'):
+        ef = load_lib('efinance')
+        if ef is None:
+            return missing_lib('efinance')
+        try:
+            symbol = str(params.get('symbol', '000001'))
+            if method == 'efinance.stock_history':
+                with sec_direct():
+                    frame = ef.stock.get_quote_history(
+                        symbol,
+                        beg=str(params.get('beg', '20150101')),
+                        end=str(params.get('end', datetime.now().strftime('%Y%m%d'))),
+                        klt=int(params.get('klt', 101)),
+                        fqt=int(params.get('fqt', 1)),
+                    )
+                rows = []
+                for _, item in frame.iterrows():
+                    date = str(item.get('日期', ''))[:10]
+                    if not date:
+                        continue
+                    rows.append({
+                        'date': date,
+                        'open': float(item.get('开盘', 0) or 0),
+                        'high': float(item.get('最高', 0) or 0),
+                        'low': float(item.get('最低', 0) or 0),
+                        'close': float(item.get('收盘', 0) or 0),
+                        'volume': float(item.get('成交量', 0) or 0),
+                        'amount': float(item.get('成交额', 0) or 0),
+                    })
+                return ok({'rows': rows, 'symbol': symbol,
+                           'caliber': 'efinance 东财日线（klt/fqt 原样传入）；国内直连'}, method), 200
+            with sec_direct():
+                frame = ef.fund.get_quote_history(symbol, pz=int(params.get('pz', 40000)))
+            rows = []
+            for _, item in frame.iterrows():
+                date = str(item.get('日期', ''))[:10]
+                value = float(item.get('单位净值', 0) or 0)
+                if date:
+                    rows.append({'date': date, 'value': value,
+                                 'accumulated': float(item.get('累计净值', 0) or 0)})
+            return ok({'rows': rows, 'symbol': symbol,
+                       'caliber': 'efinance 基金单位净值（东财）；国内直连'}, method), 200
         except Exception as exc:  # noqa: BLE001
             return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 

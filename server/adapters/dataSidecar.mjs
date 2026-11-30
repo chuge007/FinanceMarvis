@@ -141,6 +141,40 @@ export const SERIES = [
     },
   }),
 
+  // ── efinance：平安银行日线与基金净值，国内直连 ───────────────────────
+  defineSeries({
+    id: 'ef:000001-kline',
+    label: '平安银行日线（efinance 前复权）',
+    source: 'sidecar-data',
+    dataset: 'cn:index-kline',
+    market: 'cn',
+    freq: 'daily',
+    unit: '元',
+    caliber: 'efinance/东财日线 klt=101 fqt=1；A 股个股备源',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('efinance.stock_history', { symbol: '000001', beg: '20150101' })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'close')
+    },
+  }),
+  defineSeries({
+    id: 'ef:000001-fund',
+    label: '基金 000001 单位净值（efinance）',
+    source: 'sidecar-data',
+    dataset: 'cn:fund-nav',
+    market: 'cn',
+    freq: 'daily',
+    unit: '元',
+    caliber: 'efinance/东财基金单位净值；非货币基金',
+    ttlSec: 86_400,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('efinance.fund_history', { symbol: '000001', pz: 40000 })
+      if (!res.ok) return []
+      return toPoints(res.result?.rows, 'value')
+    },
+  }),
+
   // ── Google Trends：BTC 搜索热度（情绪代理，非官方）────────────────────
   defineSeries({
     id: 'trends:bitcoin',
