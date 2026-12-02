@@ -21,9 +21,13 @@ import { registerCapabilityCallRoutes } from './api/capabilityCall.mjs'
 import { registerKeyChannelRoutes } from './api/keyChannels.mjs'
 import { registerMarketOverviewRoutes } from './api/marketOverview.mjs'
 import { registerInstrumentRoutes } from './api/instrument.mjs'
+import { registerOptionRoutes } from './api/options.mjs'
 import { registerSignalsRoutes } from './api/signals.mjs'
 import { registerTigerRoutes } from './api/tiger.mjs'
+import { registerWorkspaceRoutes } from './api/workspace.mjs'
+import { registerCapitalRoutes } from './api/capital.mjs'
 import { createWindClient } from './adapters/wind.mjs'
+import { createStockUniverse } from './services/stockUniverse.mjs'
 
 /**
  * @param {{config:any, transport:any, log?: (message: string) => void}} opts
@@ -45,6 +49,8 @@ export async function createServices({ config, transport, log = () => {} }) {
   const dataSidecar = createDataSidecar({ config, log })
 
   const adapters = buildAdapters({ transport, config, log })
+  const stockUniverse = createStockUniverse({ dataSidecar, db, log })
+  adapters.stockUniverse = stockUniverse
   const scheduler = createScheduler({ db, adapters, transport, config, log, health, dataSidecar })
 
   const apiRouter = createRouter()
@@ -60,7 +66,7 @@ export async function createServices({ config, transport, log = () => {} }) {
   registerDataSidecarRoutes(apiRouter, { dataSidecar })
 
   // 本地回测：只读主源落库序列，结果落 snapshot，重启不丢
-  registerStrategyRoutes(apiRouter, { db, adapters })
+  registerStrategyRoutes(apiRouter, { db, adapters, dataSidecar })
 
   // 能力清单通用调用：装库后可直接试取公开数据函数
   registerCapabilityCallRoutes(apiRouter, { dataSidecar })
@@ -69,11 +75,14 @@ export async function createServices({ config, transport, log = () => {} }) {
   // 市场集中显示：聚合读数、标的穿透、事实信号（建议编排在前端）
   registerMarketOverviewRoutes(apiRouter, { db, adapters })
   registerInstrumentRoutes(apiRouter, { db, adapters })
+  registerOptionRoutes(apiRouter, { transport })
   registerSignalsRoutes(apiRouter, { db })
   registerTigerRoutes(apiRouter, { config })
+  registerWorkspaceRoutes(apiRouter, { db })
+  registerCapitalRoutes(apiRouter, { db })
 
   const wind = createWindClient({ transport, config, log })
   registerWindRoutes(apiRouter, { wind })
 
-  return { db, adapters, scheduler, apiRouter, health, sidecar, dataSidecar, wind, startedAt }
+  return { db, adapters, scheduler, apiRouter, health, sidecar, dataSidecar, wind, stockUniverse, startedAt }
 }

@@ -60,6 +60,27 @@ export async function createSqliteDriver({ file, log = () => {} }) {
   const stmtHealthList = db.prepare('SELECT * FROM source_health ORDER BY source_id ASC')
   const stmtIngest = db.prepare('INSERT INTO ingest_log (source_id, dataset, points, ok, error, at) VALUES (?, ?, ?, ?, ?, ?)')
   const stmtCounts = db.prepare('SELECT (SELECT COUNT(*) FROM series) AS s, (SELECT COUNT(*) FROM point) AS p')
+  const stmtSeriesSummary = db.prepare(`
+    SELECT s.id,
+      (SELECT MIN(ts) FROM point p WHERE p.series_id = s.id) AS first_ts,
+      (SELECT MAX(ts) FROM point p WHERE p.series_id = s.id) AS last_ts,
+      (SELECT COUNT(*) FROM point p WHERE p.series_id = s.id) AS points,
+      (SELECT value FROM point p WHERE p.series_id = s.id ORDER BY ts DESC LIMIT 1) AS last_value
+    FROM series s ORDER BY s.id ASC
+  `)
+  const stmtWsList = db.prepare('SELECT kind, id, payload, updated_at FROM workspace WHERE kind = ? ORDER BY updated_at DESC')
+  const stmtWsAll = db.prepare('SELECT kind, id, payload, updated_at FROM workspace ORDER BY kind ASC, updated_at DESC')
+  const stmtWsGet = db.prepare('SELECT kind, id, payload, updated_at FROM workspace WHERE kind = ? AND id = ?')
+  const stmtWsPut = db.prepare(`
+    INSERT INTO workspace (kind, id, payload, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(kind, id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at
+  `)
+  const stmtWsDelete = db.prepare('DELETE FROM workspace WHERE kind = ? AND id = ?')
+  const stmtCapitalPut = db.prepare(`
+    INSERT OR REPLACE INTO capital_observation
+      (id, market, scope, subject_id, category, metric, value, unit, period, as_of, available_at, source, caliber, quality)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
 
   return {
     driver: 'sqlite',
@@ -176,6 +197,109 @@ export async function createSqliteDriver({ file, log = () => {} }) {
     stats() {
       const r = stmtCounts.get()
       return { driver: 'sqlite', seriesCount: Number(r?.s ?? 0), pointCount: Number(r?.p ?? 0), path: file }
+    },
+
+    /** 序列目录摘要：首末日期、点数与最新值，一次查询供数据页使用。 */
+    seriesSummary() {
+      return stmtSeriesSummary.all().map((r) => ({
+        id: r.id,
+        first: r.first_ts ? fromTs(r.first_ts) : null,
+        last: r.last_ts ? fromTs(r.last_ts) : null,
+        points: Number(r.points ?? 0),
+        latest: r.last_value == null ? null : Number(r.last_value),
+      }))
+    },
+
+    listWorkspace(kind) {
+      return stmtWsList.all(kind).map((r) => ({
+        kind: r.kind,
+        id: r.id,
+        payload: safeParse(r.payload),
+        updatedAt: Number(r.updated_at),
+      }))
+    },
+
+    getAllWorkspace() {
+      return stmtWsAll.all().map((r) => ({
+        kind: r.kind,
+        id: r.id,
+        payload: safeParse(r.payload),
+        updatedAt: Number(r.updated_at),
+      }))
+    },
+
+    getWorkspace(kind, id) {
+      const r = stmtWsGet.get(kind, id)
+      if (!r) return null
+      return { kind: r.kind, id: r.id, payload: safeParse(r.payload), updatedAt: Number(r.updated_at) }
+    },
+
+    putWorkspace(kind, id, payload, updatedAt = Date.now()) {
+      stmtWsPut.run(kind, id, JSON.stringify(payload ?? null), Number(updatedAt) || Date.now())
+      return { kind, id, payload, updatedAt: Number(updatedAt) || Date.now() }
+    },
+
+    deleteWorkspace(kind, id) {
+      stmtWsDelete.run(kind, id)
+    },
+
+    appendCapitalObservations(rows = []) {
+      if (!rows.length) return 0
+      db.exec('BEGIN')
+      try {
+        for (const r of rows) {
+          stmtCapitalPut.run(
+            r.id,
+            r.market,
+            r.scope,
+            r.subjectId,
+            r.category,
+            r.metric,
+            Number.isFinite(Number(r.value)) ? Number(r.value) : null,
+            r.unit ?? null,
+            r.period,
+            r.asOf,
+            r.availableAt,
+            r.source,
+            r.caliber ?? null,
+            r.quality,
+          )
+        }
+        db.exec('COMMIT')
+        return rows.length
+      } catch (err) {
+        db.exec('ROLLBACK')
+        throw err
+      }
+    },
+
+    listCapitalObservations({ market, scope, subjectId, metric, from, to, limit = 200 } = {}) {
+      const where = []
+      const args = []
+      if (market) { where.push('market = ?'); args.push(market) }
+      if (scope) { where.push('scope = ?'); args.push(scope) }
+      if (subjectId) { where.push('subject_id = ?'); args.push(subjectId) }
+      if (metric) { where.push('metric = ?'); args.push(metric) }
+      if (from) { where.push('as_of >= ?'); args.push(from) }
+      if (to) { where.push('as_of <= ?'); args.push(to) }
+      const sql = `SELECT * FROM capital_observation${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY as_of DESC, metric ASC LIMIT ?`
+      args.push(Math.min(2000, Math.max(1, Number(limit) || 200)))
+      return db.prepare(sql).all(...args).map((r) => ({
+        id: r.id,
+        market: r.market,
+        scope: r.scope,
+        subjectId: r.subject_id,
+        category: r.category,
+        metric: r.metric,
+        value: r.value == null ? null : Number(r.value),
+        unit: r.unit ?? '',
+        period: r.period,
+        asOf: r.as_of,
+        availableAt: r.available_at,
+        source: r.source,
+        caliber: r.caliber ?? '',
+        quality: r.quality,
+      }))
     },
 
     close() {

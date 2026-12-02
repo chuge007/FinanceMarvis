@@ -54,6 +54,8 @@ const CATALOG = [
   { id: 'NFCI', label: '芝加哥联储金融条件', unit: 'index', freq: 'weekly', dataset: 'us:financial-conditions' },
   { id: 'BAMLH0A0HYM2', label: '高收益债 OAS', unit: '%', freq: 'daily', dataset: 'us:credit-spread' },
   { id: 'BAMLC0A0CM', label: '投资级公司债 OAS', unit: '%', freq: 'daily', dataset: 'us:credit-spread' },
+  { id: 'BOGZ1FL103163005Q', label: '美国非金融企业债券余额', unit: '百万美元', freq: 'quarterly', dataset: 'us:corporate-bond' },
+  { id: 'BOGZ1FL893163005A', label: '美国企业与外国债券余额', unit: '百万美元', freq: 'annual', dataset: 'us:corporate-bond' },
   { id: 'VIXCLS', label: 'VIX 收盘', unit: 'index', freq: 'daily', dataset: 'us:volatility' },
   // 商品与汇率
   { id: 'DCOILWTICO', label: 'WTI 原油现货', unit: '美元/桶', freq: 'daily', dataset: 'commodity:energy' },

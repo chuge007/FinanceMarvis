@@ -1,132 +1,170 @@
-import { lazy, memo, Suspense, useEffect, useState } from 'react';
-import { groupOf, useAppStore, type Market, type PrimaryTab } from './stores/useAppStore';
-import { useMarketStore } from './stores/useMarketStore';
-import { useCnbMarketStore } from './stores/useCnbMarketStore';
-import { useSnapshotStore } from './core/data/snapshot';
+/**
+ * 五页产品壳：今日 / 市场 / 研究 / 组合 / 数据。
+ *
+ * 顶栏只保留：市场视角、全局搜索、数据健康、字号、AI 侧栏与设置入口。
+ * 旧 14 个一级入口不再出现在正式导航；页面状态由 hash 路由承载。
+ */
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
+import { PAGE_LABEL } from './app/router';
+import { startHashSync, useAppStore, type Market } from './stores/useAppStore';
+import { useCatalog, useHealth } from './core/data/hooks';
 import { dbService } from './services/storage/indexedDB';
-import { MapPage } from './modules/v4/MapPage';
+import { useProfileStore } from './stores/useProfileStore';
+import { useMessageStore } from './stores/useMessageStore';
 import { TodayPage } from './modules/today/TodayPage';
 import { UiScaleControl } from './shared/components/UiScaleControl';
-import { DataHealthBar } from './shared/components/DataHealthBar';
+import { MessageCenter } from './shared/components/MessageCenter';
+import { MessageDrawer } from './shared/components/MessageDrawer';
+import { Button, Pill, inputCls } from './shared/ui';
 
-// 首屏只加载今日页；其余页面与 AI 面板按需加载，避免把全部代码塞进首屏
-const RadarPage = lazy(() => import('./modules/radar/RadarPage').then((m) => ({ default: m.RadarPage })));
-const TerminalPage = lazy(() => import('./modules/terminal/TerminalPage').then((m) => ({ default: m.TerminalPage })));
-const ResearchLabPage = lazy(() => import('./modules/research/ResearchPage').then((m) => ({ default: m.ResearchPage })));
-const CalendarPage = lazy(() => import('./modules/calendar/CalendarPage').then((m) => ({ default: m.CalendarPage })));
+const MarketPage = lazy(() => import('./modules/market/MarketPage').then((m) => ({ default: m.MarketPage })));
+const ChartWorkbench = lazy(() => import('./modules/research/ChartWorkbench').then((m) => ({ default: m.ChartWorkbench })));
+const AlphaResearchPage = lazy(() => import('./modules/alpha/AlphaResearchPage').then((m) => ({ default: m.AlphaResearchPage })));
 const PortfolioPage = lazy(() => import('./modules/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioPage })));
-const DataCatalogPage = lazy(() => import('./modules/catalog/DataCatalogPage').then((m) => ({ default: m.DataCatalogPage })));
-const DataHistoryPage = lazy(() => import('./modules/catalog/DataHistoryPage').then((m) => ({ default: m.DataHistoryPage })));
-const UniversePage = lazy(() => import('./modules/catalog/UniversePage').then((m) => ({ default: m.UniversePage })));
-const StrategyLabPage = lazy(() => import('./modules/strategy/StrategyLabPage').then((m) => ({ default: m.StrategyLabPage })));
-const ResearchPage = lazy(() => import('./modules/v4/ResearchPage').then((m) => ({ default: m.ResearchPage })));
-const DecidePage = lazy(() => import('./modules/v4/DecidePage').then((m) => ({ default: m.DecidePage })));
-const ArchivePage = lazy(() => import('./modules/v4/ArchivePage').then((m) => ({ default: m.ArchivePage })));
-const SettingsPage = lazy(() => import('./modules/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const DataPage = lazy(() => import('./modules/data/DataPage').then((m) => ({ default: m.DataPage })));
 const AiPanel = lazy(() => import('./modules/ai/AiPanel').then((m) => ({ default: m.AiPanel })));
 
-function PageFallback() {
-  return (
-    <div className="flex min-h-[12rem] items-center justify-center text-[0.8125rem] text-[#4d5364]">
-      加载中…
-    </div>
-  );
-}
-
-/** 五个入口，每屏只回答一个问题。 */
-const NAV: { id: PrimaryTab; label: string; hint: string }[] = [
-  { id: 'today', label: '今日', hint: '今天什么体制、要不要动、缺什么数据' },
-  { id: 'radar', label: '雷达', hint: '跨市场轮动排序与环境分数' },
-  { id: 'terminal', label: '盘口', hint: '逐笔、买卖盘、资金流与期权链' },
-  { id: 'home', label: '地形', hint: '钱的价格与风险的价格在什么位置' },
-  { id: 'research', label: '研究', hint: '叠加走势、相关性、板块结构、产业链' },
-  { id: 'research-lab', label: '研报', hint: '异步研究与结构化结论' },
-  { id: 'calendar', label: '日历', hint: '全球宏观事件与财报日历' },
-  { id: 'decide', label: '决策', hint: '观察、资金流、工具箱、持仓与复盘' },
-  { id: 'portfolio', label: '组合', hint: '持仓、收益归因与风险限额' },
-  { id: 'catalog', label: '数据', hint: '本地历史库全部序列与快照' },
-  { id: 'history', label: '走势库', hint: '全部可取数据的历史曲线，每项一张图' },
-  { id: 'universe', label: '全景', hint: '26 个开源项目的全部功能、数据与去重裁决' },
-  { id: 'strategy-lab', label: '策略台', hint: '回测与绩效框架的完整能力，只做本地研究' },
-  { id: 'archive', label: '档案', hint: '数据血缘、指标字典、抓取日志' },
+const NAV = [
+  { id: 'today' as const, label: '今日', hint: '市场状态、主线、三件事与我的应对' },
+  { id: 'market' as const, label: '市场', hint: '跨资产、结构资金、观察列表与标的详情' },
+  { id: 'research' as const, label: '研究', hint: '多序列同图、长期历史、保存研究视图' },
+  { id: 'alpha' as const, label: '选股', hint: '多因子选股、策略对比回测、个股深度研究与做T方法选择' },
+  { id: 'portfolio' as const, label: '组合', hint: '持仓、风险、操作参考、决策日志与复盘' },
+  { id: 'data' as const, label: '数据', hint: '序列目录、走势卡片、来源健康、配置备份' },
 ];
 
 const MARKET_LABEL: Record<Market, string> = { US: '美股', CN: 'A股' };
 
+function PageFallback() {
+  return (
+    <div className="flex min-h-[16rem] items-center justify-center text-[0.8125rem] text-[#8b91a1]">
+      正在加载页面…
+    </div>
+  );
+}
+
+function GlobalSearch() {
+  const navigate = useAppStore((s) => s.navigate);
+  const catalog = useCatalog();
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return (catalog.data?.sources ?? [])
+      .filter((d) => d.id.toLowerCase().includes(q) || d.label.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [catalog.data, query]);
+
+  function go(value: string) {
+    const text = value.trim();
+    if (!text) return;
+    setOpen(false);
+    setQuery('');
+    navigate({ page: 'market', symbol: text });
+  }
+
+  return (
+    <div className="relative hidden min-w-0 flex-1 xl:block">
+      <input
+        className={`${inputCls} h-8 py-1 text-[0.8125rem]`}
+        value={query}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => { if (e.key === 'Enter') go(query); }}
+        placeholder="搜索代码或序列 id，Enter 打开标的详情"
+        aria-label="全局搜索"
+      />
+      {open && results.length > 0 && (
+        <div className="absolute left-0 right-0 top-9 z-[70] max-h-[22rem] overflow-y-auto rounded border border-[#2a3040] bg-[#0f1118] shadow-2xl">
+          {results.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => go(r.id)}
+              className="block w-full border-b border-[#151823] px-2.5 py-2 text-left last:border-0 hover:bg-[rgba(64,120,255,0.08)]"
+            >
+              <div className="text-[0.8125rem] text-[#d8dce6]">{r.label}</div>
+              <div className="font-mono text-[0.75rem] text-[#6b7180]">{r.id} · {r.source}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HealthChip() {
+  const navigate = useAppStore((s) => s.navigate);
+  const health = useHealth();
+  const sources = health.data?.sources ?? [];
+  const ok = sources.filter((s) => s.ok).length;
+  const failed = sources.length - ok;
+  const db = health.data?.db;
+  return (
+    <button
+      type="button"
+      onClick={() => navigate({ page: 'data', dataTab: 'health' })}
+      title={failed ? `${failed} 个数据源失败；点击查看健康与冷却状态` : '数据源健康'}
+      className="flex items-center gap-1 rounded border border-[#2a3040] bg-[#151823] px-2 py-1 text-[0.75rem] text-[#aeb4c2] hover:border-[#3a4254]"
+    >
+      <span className={`inline-block h-1.5 w-1.5 rounded-full ${failed ? 'bg-[#f59e4b]' : 'bg-[#0ca678]'}`} />
+      <span>数据 {ok}/{sources.length || '—'}</span>
+      {db && <span className="hidden text-[#6b7180] lg:inline">· {db.seriesCount} 序列</span>}
+    </button>
+  );
+}
+
 export const App = memo(function App() {
-  const { activeTab, setTab, market, setMarket } = useAppStore();
-  const fetchMarketData = useMarketStore((s) => s.fetchMarketData);
-  const fetchCNData = useCnbMarketStore((s) => s.fetchCNData);
-  const snapshot = useSnapshotStore((s) => s.snapshot);
-  const loadSnapshot = useSnapshotStore((s) => s.load);
-  const loading = useSnapshotStore((s) => s.loading);
+  const route = useAppStore((s) => s.route);
+  const navigate = useAppStore((s) => s.navigate);
+  const market = useAppStore((s) => s.market);
+  const setMarket = useAppStore((s) => s.setMarket);
   const [aiOpen, setAiOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const messageItems = useMessageStore((s) => s.items);
+  const readIds = useMessageStore((s) => s.readIds);
+  const unreadMessages = messageItems.filter((item) => !readIds.includes(item.id)).length;
+  const loadProfile = useProfileStore((s) => s.loadProfile);
 
   useEffect(() => {
     dbService.init().catch((err) => console.error('IndexedDB init failed:', err));
+    void loadProfile();
+    return startHashSync();
+  }, [loadProfile]);
 
-    // 旧链路的轮询只服务于「地形/研究」等仍在用快照的页面；
-    // 今日页消费 /api/v1，不依赖这里，所以间隔从 30s 放宽到 60s。
-    const tick = () => {
-      if (document.visibilityState !== 'visible') return;
-      fetchMarketData();
-      fetchCNData();
-    };
-
-    tick();
-    void loadSnapshot();
-
-    const id = setInterval(tick, 60_000);
-    const idSnap = setInterval(() => {
-      if (document.visibilityState === 'visible') void loadSnapshot();
-    }, 300_000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') tick();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-
-    return () => {
-      clearInterval(id);
-      clearInterval(idSnap);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [fetchMarketData, fetchCNData, loadSnapshot]);
-
-  const group = groupOf(activeTab);
-  const dataLabel = snapshot?.regime
-    ? `数据 ${snapshot.regime.available}/${snapshot.regime.total}${snapshot.regime.asOf ? ` · ${snapshot.regime.asOf}` : ''}`
-    : loading
-      ? '数据加载中'
-      : '数据不可用';
+  useEffect(() => {
+    document.title = `Marvis · ${PAGE_LABEL[route.page]}`;
+  }, [route.page]);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#090b0f] font-['Inter','PingFang_SC','Microsoft_YaHei',sans-serif] text-[0.9375rem] text-[#b0b5c0]">
+      <MessageCenter />
       <header className="sticky top-0 z-50 border-b border-[#1a1d26] bg-[#0f1118]">
-        <div className="flex min-h-[3.125rem] items-center justify-between gap-3 px-3 py-1.5">
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-[1rem] font-bold text-[#d8dce6]">Marvis</span>
-            <span className="hidden rounded bg-[rgba(255,255,255,0.03)] px-1.5 py-0.5 text-[0.75rem] text-[#636878] sm:inline">
-              投资地图 v4
-            </span>
-          </div>
-
-          <nav
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            aria-label="一级导航"
+        <div className="flex min-h-[3.25rem] flex-wrap items-center gap-2 px-3 py-1.5">
+          <button
+            type="button"
+            onClick={() => navigate({ page: 'today' })}
+            className="flex shrink-0 items-baseline gap-2"
+            title="回到今日"
           >
+            <span className="text-[1.0625rem] font-bold text-[#e4e8f0]">Marvis</span>
+            <span className="hidden text-[0.75rem] text-[#6b7180] sm:inline">本地优先 · 跨资产投研</span>
+          </button>
+
+          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="一级导航">
             {NAV.map((n) => (
               <button
                 key={n.id}
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setTab(n.id);
-                }}
+                onClick={() => navigate({ page: n.id })}
                 title={n.hint}
                 className={`shrink-0 rounded px-3 py-1.5 text-[0.8125rem] transition-colors ${
-                  !settingsOpen && group === n.id
-                    ? 'bg-[rgba(64,120,255,0.16)] text-[#d8dce6]'
-                    : 'text-[#787e8e] hover:bg-[rgba(255,255,255,0.03)] hover:text-[#d8dce6]'
+                  route.page === n.id
+                    ? 'bg-[rgba(64,120,255,0.16)] text-[#e4e8f0]'
+                    : 'text-[#8b91a1] hover:bg-[rgba(255,255,255,0.03)] hover:text-[#e4e8f0]'
                 }`}
               >
                 {n.label}
@@ -134,74 +172,60 @@ export const App = memo(function App() {
             ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-[0.75rem] text-[#4d5364] md:inline">{dataLabel}</span>
+          <GlobalSearch />
+
+          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setMessageOpen(true)}
+              title="市场异常、个人触发、事件风险与数据故障"
+              className="relative rounded border border-[#2a3040] bg-[#151823] px-2.5 py-1.5 text-[0.8125rem] text-[#b0b5c0] hover:border-[#3a4254]"
+            >
+              消息
+              {unreadMessages > 0 && (
+                <span className="ml-1 rounded bg-[#e5484d] px-1 text-[0.75rem] text-white">{unreadMessages > 99 ? '99+' : unreadMessages}</span>
+              )}
+            </button>
+            <HealthChip />
             <UiScaleControl />
             <button
               onClick={() => setAiOpen(true)}
-              title="用 AI 总结当前页面抓到的真实数据"
+              title="AI 只能基于当前页面可见数据回答，并引用数据"
               className="rounded bg-[rgba(64,120,255,0.16)] px-2.5 py-1.5 text-[0.8125rem] text-[#cfd6e4] transition-colors hover:bg-[rgba(64,120,255,0.28)]"
             >
               AI 分析
             </button>
-            {group !== 'archive' && (
-              <button
-                onClick={() => setMarket(market === 'US' ? 'CN' : 'US')}
-                className="rounded bg-[rgba(255,255,255,0.05)] px-2.5 py-1.5 text-[0.8125rem] text-[#b0b5c0] transition-colors hover:bg-[rgba(255,255,255,0.08)]"
-                title="切换结构/持仓相关的市场视角"
-              >
-                {MARKET_LABEL[market]}
-              </button>
-            )}
             <button
-              onClick={() => setSettingsOpen((v) => !v)}
-              title="数据源、能力与存储状态"
-              className={`rounded px-2.5 py-1.5 text-[0.8125rem] transition-colors ${
-                settingsOpen
-                  ? 'bg-[rgba(64,120,255,0.16)] text-[#d8dce6]'
-                  : 'bg-[rgba(255,255,255,0.05)] text-[#b0b5c0] hover:bg-[rgba(255,255,255,0.08)]'
-              }`}
+              onClick={() => setMarket(market === 'US' ? 'CN' : 'US')}
+              className="rounded bg-[rgba(255,255,255,0.05)] px-2.5 py-1.5 text-[0.8125rem] text-[#b0b5c0] transition-colors hover:bg-[rgba(255,255,255,0.08)]"
+              title="切换市场视角；不会混合两个市场的状态"
             >
-              设置
+              {MARKET_LABEL[market]}
             </button>
+            <Button onClick={() => navigate({ page: 'data', dataTab: 'advanced' })} title="Key、代理、导入导出">设置</Button>
           </div>
         </div>
       </header>
 
-      <DataHealthBar />
-
       <main className="flex-1">
         <Suspense fallback={<PageFallback />}>
-          {settingsOpen ? (
-            <SettingsPage />
-          ) : (
-            <>
-              {group === 'today' && <TodayPage />}
-              {group === 'radar' && <RadarPage />}
-              {group === 'terminal' && <TerminalPage />}
-              {group === 'home' && <MapPage />}
-              {group === 'research-lab' && <ResearchLabPage />}
-              {group === 'calendar' && <CalendarPage />}
-              {group === 'research' && <ResearchPage initialTab={activeTab} />}
-              {group === 'decide' && <DecidePage initialTab={activeTab} />}
-              {group === 'portfolio' && <PortfolioPage />}
-              {group === 'catalog' && <DataCatalogPage />}
-              {group === 'history' && <DataHistoryPage />}
-              {group === 'universe' && <UniversePage />}
-              {group === 'strategy-lab' && <StrategyLabPage />}
-              {group === 'archive' && <ArchivePage />}
-            </>
-          )}
+          {route.page === 'today' && <TodayPage />}
+          {route.page === 'market' && <MarketPage />}
+          {route.page === 'research' && <ChartWorkbench />}
+          {route.page === 'alpha' && <AlphaResearchPage />}
+          {route.page === 'portfolio' && <PortfolioPage />}
+          {route.page === 'data' && <DataPage />}
         </Suspense>
       </main>
 
-      <footer className="border-t border-[#1a1d26] px-3 py-2 text-center text-[0.75rem] leading-relaxed text-[#4d5364]">
-        市场信息仅供参考 · 操作建议由规则生成，不构成投资建议 · 不代下单 · 投资有风险
+      <footer className="border-t border-[#1a1d26] px-3 py-2 text-center text-[0.75rem] leading-relaxed text-[#6b7180]">
+        市场信息仅供参考 · 操作参考由规则生成，不构成投资建议 · 不代下单 · 投资有风险 · 数据日期与来源随每个数字标注
+        <span className="ml-2 text-[#4d5364]">字号在 1920 下实际 ≥12px</span>
       </footer>
 
       <Suspense fallback={null}>
         <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />
       </Suspense>
+      <MessageDrawer open={messageOpen} onClose={() => setMessageOpen(false)} />
     </div>
   );
 });

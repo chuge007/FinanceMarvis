@@ -1,0 +1,250 @@
+{
+  "started_at": "2026-12-01T16:11:18.377303",
+  "python": "3.8.3 (tags/v3.8.3:6f8c832, May 13 2020, 22:37:02) [MSC v.1924 64 bit (AMD64)]",
+  "projects": {
+    "akshare": {
+      "static_functions": 1087,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "tushare": {
+      "static_functions": 285,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "baostock": {
+      "static_functions": 51,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "efinance": {
+      "static_functions": 67,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "adata": {
+      "static_functions": 113,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "mootdx": {
+      "static_functions": 342,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "pytdx": {
+      "static_functions": 223,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "yfinance": {
+      "static_functions": 314,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "yahooquery": {
+      "static_functions": 84,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "pandas-datareader": {
+      "static_functions": 51,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "sec-edgar-downloader": {
+      "static_functions": 14,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "edgartools": {
+      "static_functions": 3591,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "alpha_vantage": {
+      "static_functions": 180,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "fmpsdk": {
+      "static_functions": 270,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "twelvedata-python": {
+      "static_functions": 450,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "finnhub-python": {
+      "static_functions": 120,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "polygon-api-client": {
+      "static_functions": 362,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "tiingo-python": {
+      "static_functions": 26,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "simfin": {
+      "static_functions": 60,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "data-link-python": {
+      "static_functions": 78,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "ccxt": {
+      "static_functions": 16099,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "freqtrade": {
+      "static_functions": 1599,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "fredapi": {
+      "static_functions": 10,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "wbgapi": {
+      "static_functions": 73,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "pysdmx": {
+      "static_functions": 679,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "pytrends": {
+      "static_functions": 19,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    },
+    "FinNews": {
+      "static_functions": 34,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": false
+    }
+  },
+  "finished_at": "2026-12-01T16:11:24.463969"
+}

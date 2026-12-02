@@ -1,78 +1,91 @@
 import { create } from 'zustand';
+import {
+  DEFAULT_ROUTE,
+  parseHash,
+  pageOfLegacy,
+  routeToHash,
+  type AppRoute,
+  type ChartRange,
+  type LegacyTab,
+  type PageId,
+} from '../app/router';
 
 export type Market = 'US' | 'CN';
-/** 五个一级入口：今日（结论）→ 地形（位置）→ 研究（结构）→ 决策（动作）→ 档案（血缘）。 */
-export type PrimaryTab = 'today' | 'radar' | 'terminal' | 'home' | 'research' | 'research-lab' | 'calendar' | 'decide' | 'portfolio' | 'catalog' | 'history' | 'universe' | 'strategy-lab' | 'archive';
-
-/** 保留旧页面 id，避免已存在的组件在迁移期编译失败；新导航只暴露五个入口。 */
-export type ModuleTab =
-  | PrimaryTab
-  | 'brief'
-  | 'map'
-  | 'rhythm'
-  | 'macro'
-  | 'strategy'
-  | 'fundflow'
-  | 'sentiment'
-  | 'discipline'
-  | 'portfolio'
-  | 'alerts'
-  | 'technical'
-  | 'rotation';
-
+export type PrimaryTab = PageId;
+/** 迁移期保留旧 id，避免仍被引用的组件在编译期失败；导航只暴露五页。 */
+export type ModuleTab = LegacyTab;
 export type TimeFrame = '1D' | '5D' | '20D' | '60D';
 
-const GROUP: Record<ModuleTab, PrimaryTab> = {
-  today: 'today',
-  radar: 'radar',
-  terminal: 'terminal',
-  home: 'home',
-  research: 'research',
-  'research-lab': 'research-lab',
-  calendar: 'calendar',
-  decide: 'decide',
-  portfolio: 'portfolio',
-  catalog: 'catalog',
-  history: 'history',
-  universe: 'universe',
-  'strategy-lab': 'strategy-lab',
-  archive: 'archive',
-  brief: 'today',
-  rhythm: 'home',
-  map: 'decide',
-  discipline: 'decide',
-  alerts: 'decide',
-  strategy: 'decide',
-  macro: 'research',
-  sentiment: 'research',
-  fundflow: 'research',
-  technical: 'research',
-  rotation: 'research',
-};
-
 export function groupOf(tab: ModuleTab): PrimaryTab {
-  return GROUP[tab] ?? 'today';
+  return pageOfLegacy(tab);
 }
 
 interface AppState {
+  route: AppRoute;
+  /** 兼容旧组件的只读镜像；新代码请用 route。 */
   activeTab: ModuleTab;
   timeframe: TimeFrame;
   market: Market;
   selectedSymbol: string | null;
+  navigate: (patch: Partial<AppRoute> & { page: PageId }) => void;
   setTab: (tab: ModuleTab) => void;
   setTimeframe: (tf: TimeFrame) => void;
   setMarket: (m: Market) => void;
   setSelectedSymbol: (symbol: string | null) => void;
+  openResearch: (ids: string[], range?: ChartRange, extra?: Partial<AppRoute>) => void;
+  applyHash: (hash: string) => void;
 }
 
-export const useAppStore = create<AppState>((set) => ({
-  // 打开先回答「今天要不要动」，再决定是否下钻到地形与研究。
-  activeTab: 'today',
+const initial = parseHash();
+
+export const useAppStore = create<AppState>((set, get) => ({
+  route: initial,
+  activeTab: initial.page,
   timeframe: '1D',
   market: 'US',
-  selectedSymbol: null,
-  setTab: (tab) => set({ activeTab: tab }),
+  selectedSymbol: initial.symbol,
+  navigate: (patch) => {
+    const next: AppRoute = { ...get().route, ...patch };
+    set({ route: next, activeTab: next.page, selectedSymbol: next.symbol });
+    const hash = routeToHash(next);
+    if (window.location.hash !== hash) {
+      // 用 pushState 让前进后退可用；同时派发 hashchange 由 App 统一回填状态。
+      window.history.pushState(null, '', hash);
+    }
+  },
+  setTab: (tab) => {
+    const page = pageOfLegacy(tab);
+    if (page === get().route.page) return;
+    get().navigate({ page });
+  },
   setTimeframe: (tf) => set({ timeframe: tf }),
   setMarket: (m) => set({ market: m, selectedSymbol: null }),
   setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
+  openResearch: (ids, range = '1y', extra = {}) => {
+    get().navigate({
+      page: 'research',
+      chartIds: [...new Set(ids)].slice(0, 8),
+      chartRange: range,
+      ...extra,
+    });
+  },
+  applyHash: (hash) => {
+    const parsed = parseHash(hash);
+    const current = get().route;
+    const same = routeToHash(parsed) === routeToHash(current);
+    if (same) return;
+    set({ route: parsed, activeTab: parsed.page, selectedSymbol: parsed.symbol });
+  },
 }));
+
+/** 浏览器前进/后退与手工改 hash 都走这里；只在 App 挂载一次。 */
+export function startHashSync() {
+  const onPop = () => useAppStore.getState().applyHash(window.location.hash);
+  window.addEventListener('popstate', onPop);
+  window.addEventListener('hashchange', onPop);
+  if (!window.location.hash) window.history.replaceState(null, '', routeToHash(DEFAULT_ROUTE));
+  return () => {
+    window.removeEventListener('popstate', onPop);
+    window.removeEventListener('hashchange', onPop);
+  };
+}

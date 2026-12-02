@@ -9,6 +9,10 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "serve": "node server/index.mjs",
+    "test": "npm run test:unit && npm run test:api",
+    "test:unit": "vitest run tests/unit",
+    "test:api": "vitest run tests/api",
+    "test:e2e": "playwright test",
     "gen:registry": "node scripts/gen-source-registry.mjs",
     "probe": "node scripts/probe-sources.mjs",
     "probe:global": "node scripts/probe-global-sources.mjs",
@@ -30,6 +34,7 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/d3": "^7.4.3",
     "@types/d3-sankey": "^0.12.5",
@@ -42,6 +47,7 @@
     "oxlint": "^1.75.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
-    "vite": "^8.2.0"
+    "vite": "^8.2.0",
+    "vitest": "^5.1.2"
   }
 }

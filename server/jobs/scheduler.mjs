@@ -6,6 +6,7 @@
  *  2. 全局并发 4 —— 首屏不抢占，回填不卡住界面；
  *  3. 失败不重试烧配额 —— 429/402 直接进入冷却，等下一轮自然刷新。
  */
+import { archiveCapitalSnapshot } from './capital.mjs'
 
 const FREQ_INTERVAL_MS = {
   intraday: 30_000,
@@ -155,6 +156,8 @@ export function createScheduler({ db, adapters, transport, config, log, health, 
       try {
         const payload = await snap.fetch({ transport, config, log, dataSidecar })
         db.putSnapshot(snap.id, payload, { ttl: snap.ttlSec ?? 300 })
+        const archived = archiveCapitalSnapshot(db, snap.id, payload)
+        if (archived) log(`[scheduler] 资金/筹码归档 ${snap.id}：${archived} 条`)
       } catch (err) {
         log(`[scheduler] 快照 ${snap.id} 失败：${err?.message ?? err}`)
       }

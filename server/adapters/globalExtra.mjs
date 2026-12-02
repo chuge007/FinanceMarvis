@@ -134,4 +134,28 @@ export const SNAPSHOTS = [
       }
     },
   },
+  {
+    id: 'global:otc-derivatives',
+    label: 'BIS 场外衍生品未偿付名义',
+    source: 'bis',
+    ttlSec: 21_600,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('bis.otc', {})
+      if (!res.ok) {
+        const detail = res.error?.message ?? (typeof res.error === 'string' ? res.error : '') ?? res.reason ?? '未知错误'
+        return { available: false, reason: `BIS OTC 取数失败：${detail}` }
+      }
+      const result = res.result ?? {}
+      const rows = Array.isArray(result.rows) ? result.rows : []
+      return {
+        available: rows.length > 0,
+        rows,
+        asOf: result.asOf ?? null,
+        previousPeriod: result.previousPeriod ?? null,
+        unit: result.unit ?? 'USD million',
+        caliber: result.caliber ?? 'BIS WS_OTC_DERIV2',
+        reason: rows.length ? undefined : 'BIS OTC 未返回可用总量口径',
+      }
+    },
+  },
 ]

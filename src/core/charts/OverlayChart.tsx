@@ -138,12 +138,12 @@ export const OverlayChart = memo(function OverlayChart({
         },
         scales: {
           x: {
-            ticks: { color: '#636878', font: { size: 9 }, maxTicksLimit: 8, maxRotation: 0 },
+            ticks: { color: '#8b91a1', font: { size: 12 }, maxTicksLimit: 8, maxRotation: 0 },
             grid: { color: 'rgba(255,255,255,0.04)' },
           },
           y: {
-            title: { display: Boolean(yLabel), text: yLabel, color: '#636878', font: { size: 9 } },
-            ticks: { color: '#636878', font: { size: 9 } },
+            title: { display: Boolean(yLabel), text: yLabel, color: '#8b91a1', font: { size: 12 } },
+            ticks: { color: '#8b91a1', font: { size: 12 } },
             grid: {
               color: (c) =>
                 (c.tick as { value: number }).value === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.04)',
@@ -217,7 +217,7 @@ export const OverlayChart = memo(function OverlayChart({
               type="button"
               onClick={() => toggle(s.id)}
               title={off ? `显示 ${s.label}` : `隐藏 ${s.label}`}
-              className="flex items-center gap-1 rounded border px-1.5 py-0.5 text-[0.5625rem] transition-opacity"
+              className="flex items-center gap-1 rounded border px-1.5 py-0.5 text-[0.75rem] transition-opacity"
               style={{
                 borderColor: off ? '#1a1d26' : `${s.color}55`,
                 color: off ? '#4d5364' : s.color,
@@ -229,7 +229,7 @@ export const OverlayChart = memo(function OverlayChart({
             </button>
           );
         })}
-        <span className="ml-auto text-[0.5313rem] text-[#3a4050]">
+        <span className="ml-auto text-[0.75rem] text-[#7b8192]">
           纵轴 {range.min} ~ {range.max}
           {range.clipped && <span className="ml-1 text-[#f59e4b]">（已裁掉少数极值，穿出边界即为被裁部分）</span>}
         </span>
@@ -237,7 +237,7 @@ export const OverlayChart = memo(function OverlayChart({
       <div ref={wrapRef} className="relative w-full" style={{ height: boxHeight }}>
         <canvas ref={canvasRef} />
         {empty && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[0.6875rem] text-[#636878]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[0.75rem] text-[#8b91a1]">
             {emptyText}
           </div>
         )}

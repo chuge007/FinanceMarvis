@@ -15,6 +15,7 @@ import type {
   SeriesResponse,
   SourceMeta,
 } from './contracts';
+import type { OptionChainData } from '../market/optionBattle';
 
 export interface CatalogResponse {
   profile: string;
@@ -66,10 +67,10 @@ export function useSeries(ids: string[], range = '1y', enabled = true) {
   const key = ids.join(',');
   return useQuery({
     queryKey: ['series', key, range],
-    queryFn: () => apiGet<SeriesResponse['series']>('/series', { ids: key, range }),
+    queryFn: () => apiGet<SeriesResponse>('/series', { ids: key, range }),
     enabled: enabled && ids.length > 0,
     staleTime: STALE.daily,
-    select: (env) => ({ series: env.data, meta: env.meta as SourceMeta }),
+    select: (env) => ({ series: env.data.series, meta: env.meta as SourceMeta }),
   });
 }
 
@@ -203,7 +204,54 @@ export function useSnapshot<T = Record<string, unknown>>(ids?: string[]) {
   });
 }
 
+/** 单标的期权链：按需取，不在页面加载时预取全市场。 */
+export function useOptionChain(symbol: string, expiries = 2, enabled = true) {
+  return useQuery({
+    queryKey: ['option-chain', symbol.toUpperCase(), expiries],
+    queryFn: () => apiGet<OptionChainData>(`/options/${encodeURIComponent(symbol)}`, { expiries }),
+    enabled: enabled && Boolean(symbol.trim()),
+    retry: 0,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    select: (env) => ({ chain: env.data, meta: env.meta as SourceMeta }),
+  });
+}
+
 /** 手动触发抓取：只在用户点「立即刷新」时调用，不做自动轮询。 */
-export function useRefresh() {
-  return async () => apiPost<{ total: number; ok: number }>('/refresh');
+export function useRefresh(scope: 'auto' | 'snapshots' = 'auto') {
+  return async () => apiPost<{ total: number; ok: number }>(`/refresh?scope=${scope}`);
+}
+
+export interface CapitalObservation {
+  id: string;
+  market: 'CN' | 'US';
+  scope: 'market' | 'sector' | 'instrument' | 'participant';
+  subjectId: string;
+  category: 'flow' | 'holding' | 'supply' | 'chip-cost-model';
+  metric: string;
+  value: number | null;
+  unit: string;
+  period: string;
+  asOf: string;
+  availableAt: string;
+  source: string;
+  caliber: string;
+  quality: 'real' | 'official' | 'model';
+}
+
+export function useCapital(params: {
+  market?: 'CN' | 'US';
+  scope?: string;
+  subjectId?: string;
+  metric?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}) {
+  return useQuery({
+    queryKey: ['capital', params],
+    queryFn: () => apiGet<{ rows: CapitalObservation[] }>('/capital', params),
+    staleTime: STALE.intraday,
+    select: (env) => ({ rows: env.data.rows, meta: env.meta as SourceMeta }),
+  });
 }

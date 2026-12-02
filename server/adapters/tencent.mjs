@@ -163,12 +163,17 @@ async function fetchQuoteBatch(ctx, symbols) {
   return rows
 }
 
-let sectorCache = { ts: 0, list: [] }
+const rankCache = new Map()
 
-/** 腾讯行业板块榜：31 个申万一级近似分类，含当日/5/20/60 日涨跌幅与主力净流入。 */
-async function fetchSectorRank(ctx) {
-  if (Date.now() - sectorCache.ts < 120_000 && sectorCache.list.length) return sectorCache.list
-  const url = `${RANK}?board_type=hy&sort_type=price&direct=down&offset=0&count=100`
+/**
+ * 腾讯板块榜：hy=行业（约 31 个），gn=概念（约百个主题）。
+ * 两者字段相同，但缓存分开，避免行业/概念互相污染。
+ */
+async function fetchSectorRank(ctx, boardType = 'hy') {
+  const now = Date.now()
+  const cached = rankCache.get(boardType)
+  if (cached && now - cached.ts < 120_000 && cached.list.length) return cached.list
+  const url = `${RANK}?board_type=${boardType}&sort_type=price&direct=down&offset=0&count=120`
   const res = await ctx.transport.getJson(url, { viaProxy: false, timeoutMs: 15_000 })
   const list = res.json?.data?.rank_list
   if (!Array.isArray(list) || !list.length) return []
@@ -183,7 +188,7 @@ async function fetchSectorRank(ctx) {
     mainNetInflow: Number.isFinite(Number(r.zljlr)) ? Number(r.zljlr) / 10000 : null,
     turnover: Number(r.turnover),
   }))
-  sectorCache = { ts: Date.now(), list: rows }
+  rankCache.set(boardType, { ts: Date.now(), list: rows })
   return rows
 }
 
@@ -242,6 +247,18 @@ export const SNAPSHOTS = [
       return rows.length
         ? { available: true, caliber: '腾讯行业榜，主力净流入单位已换算为亿元', rows }
         : { available: false, reason: '腾讯行业榜返回空' }
+    },
+  },
+  {
+    id: 'cn:concept-flow',
+    label: '概念板块涨跌与主力净流入',
+    source: 'tencent-rank',
+    ttlSec: 120,
+    async fetch(ctx) {
+      const rows = await fetchSectorRank(ctx, 'gn')
+      return rows.length
+        ? { available: true, caliber: '腾讯概念板块榜，主力净流入单位已换算为亿元；概念数量多且会变化，不等同行业分类', rows }
+        : { available: false, reason: '腾讯概念榜返回空' }
     },
   },
   {

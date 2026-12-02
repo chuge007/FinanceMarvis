@@ -53,6 +53,7 @@ export function sendError(res, status, code, message, detail) {
 export const ERROR_STATUS = {
   BAD_REQUEST: 400,
   NO_DATA: 404,
+  CONFLICT: 409,
   RATE_LIMITED: 429,
   UPSTREAM_ERROR: 502,
   DEGRADED: 503,

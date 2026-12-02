@@ -30,6 +30,8 @@ export function createJsonlDriver({ dir, log = () => {} }) {
   fs.mkdirSync(seriesDir, { recursive: true })
   fs.mkdirSync(snapDir, { recursive: true })
   const healthFile = path.join(dir, 'health.json')
+  const workspaceFile = path.join(dir, 'workspace.json')
+  const capitalFile = path.join(dir, 'capital.jsonl')
 
   /** @type {Map<string, {meta:any, points:Map<number,{value:number,extra:any}>}>} */
   const store = new Map()
@@ -197,8 +199,136 @@ export function createJsonlDriver({ dir, log = () => {} }) {
       return { driver: 'jsonl', seriesCount: stats.seriesCount, pointCount: stats.pointCount, path: dir }
     },
 
+    appendCapitalObservations(rows = []) {
+      if (!rows.length) return 0
+      const existing = new Set()
+      try {
+        if (fs.existsSync(capitalFile)) {
+          for (const line of fs.readFileSync(capitalFile, 'utf8').split('\n')) {
+            if (!line.trim()) continue
+            try {
+              const row = JSON.parse(line)
+              if (row?.id) existing.add(row.id)
+            } catch {
+              /* 单行损坏忽略 */
+            }
+          }
+        }
+      } catch {
+        /* 读取失败则按新增处理 */
+      }
+      const fresh = rows.filter((r) => r?.id && !existing.has(r.id))
+      if (!fresh.length) return 0
+      fs.appendFileSync(capitalFile, fresh.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+      return fresh.length
+    },
+
+    listCapitalObservations({ market, scope, subjectId, metric, from, to, limit = 200 } = {}) {
+      const rows = []
+      try {
+        if (!fs.existsSync(capitalFile)) return []
+        for (const line of fs.readFileSync(capitalFile, 'utf8').split('\n')) {
+          if (!line.trim()) continue
+          try {
+            const row = JSON.parse(line)
+            if (!row?.id) continue
+            if (market && row.market !== market) continue
+            if (scope && row.scope !== scope) continue
+            if (subjectId && row.subjectId !== subjectId) continue
+            if (metric && row.metric !== metric) continue
+            if (from && row.asOf < from) continue
+            if (to && row.asOf > to) continue
+            rows.push(row)
+          } catch {
+            /* 单行损坏忽略 */
+          }
+        }
+      } catch {
+        return []
+      }
+      const byId = new Map(rows.map((r) => [r.id, r]))
+      return [...byId.values()]
+        .sort((a, b) => String(b.asOf).localeCompare(String(a.asOf)) || String(a.metric).localeCompare(String(b.metric)))
+        .slice(0, Math.min(2000, Math.max(1, Number(limit) || 200)))
+    },
+
+    seriesSummary() {
+      return fs
+        .readdirSync(seriesDir)
+        .filter((f) => f.endsWith('.jsonl'))
+        .map((f) => {
+          const fileId = f.slice(0, -6)
+          const entry = loadSeries(fileId)
+          // 文件名是 safeName(id)，真实 id（含冒号等字符）在文件首行的 meta 里。
+          // 必须用 meta.id 与目录注册表对齐，否则 catalog 的 points/最新值会全部变成 0。
+          const id = entry.meta?.id ?? fileId
+          if (!entry.points.size) return { id, first: null, last: null, points: 0, latest: null }
+          const keys = [...entry.points.keys()].sort((a, b) => a - b)
+          const latest = entry.points.get(keys[keys.length - 1])
+          return {
+            id,
+            first: fromTs(keys[0]),
+            last: fromTs(keys[keys.length - 1]),
+            points: keys.length,
+            latest: latest?.value ?? null,
+          }
+        })
+        .sort((a, b) => a.id.localeCompare(b.id))
+    },
+
+    listWorkspace(kind) {
+      const all = readWorkspace()
+      return Object.entries(all[kind] ?? {})
+        .map(([id, row]) => ({ kind, id, payload: row.payload, updatedAt: row.updatedAt }))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    },
+
+    getAllWorkspace() {
+      const all = readWorkspace()
+      const out = []
+      for (const [kind, rows] of Object.entries(all)) {
+        for (const [id, row] of Object.entries(rows)) out.push({ kind, id, payload: row.payload, updatedAt: row.updatedAt })
+      }
+      return out.sort((a, b) => a.kind.localeCompare(b.kind) || b.updatedAt - a.updatedAt)
+    },
+
+    getWorkspace(kind, id) {
+      const all = readWorkspace()
+      const row = all[kind]?.[id]
+      return row ? { kind, id, payload: row.payload, updatedAt: row.updatedAt } : null
+    },
+
+    putWorkspace(kind, id, payload, updatedAt = Date.now()) {
+      const all = readWorkspace()
+      all[kind] = all[kind] ?? {}
+      all[kind][id] = { payload, updatedAt: Number(updatedAt) || Date.now() }
+      writeWorkspace(all)
+      return { kind, id, payload, updatedAt: Number(updatedAt) || Date.now() }
+    },
+
+    deleteWorkspace(kind, id) {
+      const all = readWorkspace()
+      if (all[kind]) {
+        delete all[kind][id]
+        writeWorkspace(all)
+      }
+    },
+
     close() {
       store.clear()
     },
+  }
+
+  function readWorkspace() {
+    try {
+      if (!fs.existsSync(workspaceFile)) return {}
+      return JSON.parse(fs.readFileSync(workspaceFile, 'utf8')) || {}
+    } catch {
+      return {}
+    }
+  }
+
+  function writeWorkspace(all) {
+    fs.writeFileSync(workspaceFile, JSON.stringify(all, null, 2), 'utf8')
   }
 }

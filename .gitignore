@@ -21,6 +21,11 @@ temp
 desktop/preview*.png
 $log
 temp_build_output.txt
+.tmp-*
+.tmp-e2e/
+test-results/
+playwright-report/
+.playwright/
 
 # Editor directories and files
 .vscode/*

@@ -12,8 +12,9 @@ import { SNAPSHOTS as CBOE_SNAPSHOTS } from './cboe.mjs'
 import { NYFED_SERIES, WORLDBANK_SERIES, CFTC_SNAPSHOTS, JGB_SERIES } from './macroGlobal.mjs'
 import { SNAPSHOTS as WSCN_SNAPSHOTS } from './wscnCalendar.mjs'
 import { BIS_SERIES, GLOBAL_INDEX_SERIES, SNAPSHOTS as GLOBAL_SNAPSHOTS } from './globalExtra.mjs'
+import { SNAPSHOTS as CN_MARGIN_SNAPSHOTS } from './cnMargin.mjs'
 import { createTushareClient, createDataBullClient, createFmpClient, createAlphaVantageClient, createTwelveDataClient, createOptionalSeries, createOptionalSnapshots } from './optional.mjs'
-import { SERIES as SIDECAR_SERIES, SNAPSHOTS as SIDECAR_SNAPSHOTS } from './dataSidecar.mjs'
+import { SERIES as SIDECAR_SERIES, SNAPSHOTS as SIDECAR_SNAPSHOTS, STRUCTURE_SNAPSHOTS } from './dataSidecar.mjs'
 
 export function buildAdapters({ transport, config, log }) {
   const tushare = createTushareClient({ transport, config, log })
@@ -44,9 +45,11 @@ export function buildAdapters({ transport, config, log }) {
   // 东财 push2 系接口在当前网络被重置（socket hang up），指数与快照已由腾讯承接；
   // 保留 registry 里的 /eastmoney-* 转发给旧前端服务兜底，但不再挂适配器。
   const snapshots = [
+    ...STRUCTURE_SNAPSHOTS,
     ...TENCENT_SNAPSHOTS,
     ...CBOE_SNAPSHOTS,
     ...CFTC_SNAPSHOTS,
+    ...CN_MARGIN_SNAPSHOTS,
     ...WSCN_SNAPSHOTS,
     ...GLOBAL_SNAPSHOTS,
     ...SIDECAR_SNAPSHOTS,

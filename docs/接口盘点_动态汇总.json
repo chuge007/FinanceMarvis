@@ -1,0 +1,39 @@
+{
+  "started_at": "2026-12-01T16:16:23.564458",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "projects": {
+    "fredapi": {
+      "static_functions": 10,
+      "dynamic_attempted": 0,
+      "dynamic_ok": 0,
+      "dynamic_failed": 0,
+      "total_rows": 0,
+      "errors": {},
+      "importable": true
+    },
+    "wbgapi": {
+      "static_functions": 73,
+      "dynamic_attempted": 12,
+      "dynamic_ok": 0,
+      "dynamic_failed": 12,
+      "total_rows": 0,
+      "errors": {
+        "OTHER": 9,
+        "NEEDS_PARAMS": 3
+      },
+      "importable": true
+    },
+    "baostock": {
+      "static_functions": 51,
+      "dynamic_attempted": 12,
+      "dynamic_ok": 0,
+      "dynamic_failed": 12,
+      "total_rows": 0,
+      "errors": {
+        "OTHER": 12
+      },
+      "importable": true
+    }
+  },
+  "finished_at": "2026-12-01T16:16:38.185641"
+}

@@ -247,6 +247,52 @@ export const SERIES = [
 ]
 
 /** 快照：SEC 文件清单、A 股龙虎榜、基金净值——返回结构化 rows 供前端展示。 */
+export const STRUCTURE_SNAPSHOTS = [
+  {
+    id: 'cn:market-activity',
+    label: 'A 股市场活跃度（全市场涨跌 / 涨跌停）',
+    source: 'sidecar-data',
+    ttlSec: 300,
+    async fetch(ctx) {
+      const res = await ctx.dataSidecar.call('akshare.market_activity', {})
+      if (!res.ok) return { available: false, reason: res.error?.message ?? '市场活跃度不可得' }
+      const data = res.result?.data ?? {}
+      return {
+        available: true,
+        asOf: data.asOf || new Date().toISOString().slice(0, 10),
+        data,
+        rows: res.result?.rows ?? [],
+        caliber: '乐咕乐股全市场涨跌 / 涨跌停统计；与 31 行业宽度分开',
+      }
+    },
+  },
+  {
+    id: 'cn:limit-pool',
+    label: 'A 股涨停 / 跌停池',
+    source: 'sidecar-data',
+    ttlSec: 300,
+    async fetch(ctx) {
+      const date = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+      const [up, down] = await Promise.all([
+        ctx.dataSidecar.call('akshare.limit_pool', { pool: 'up', date }),
+        ctx.dataSidecar.call('akshare.limit_pool', { pool: 'down', date }),
+      ])
+      const upRows = up.ok ? (up.result?.rows ?? []) : []
+      const downRows = down.ok ? (down.result?.rows ?? []) : []
+      if (!upRows.length && !downRows.length) {
+        return { available: false, reason: up.error?.message ?? down.error?.message ?? '涨停/跌停池不可得' }
+      }
+      return {
+        available: true,
+        asOf: new Date().toISOString().slice(0, 10),
+        up: upRows,
+        down: downRows,
+        caliber: '东财涨停池 / 跌停池；连板与封板资金分列，不合成情绪分',
+      }
+    },
+  },
+]
+
 export const SNAPSHOTS = [
   {
     id: 'us:filings',

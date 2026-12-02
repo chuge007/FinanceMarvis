@@ -9,7 +9,7 @@
  */
 import { envelope, sendError, sendJson } from '../http/respond.mjs'
 
-const RANGE_DAYS = { '1m': 31, '3m': 92, '6m': 183, '1y': 366, '2y': 731, '5y': 1827, '10y': 3653, max: 36530 }
+const RANGE_DAYS = { '1m': 31, '3m': 92, '6m': 183, '1y': 366, '2y': 731, '3y': 1096, '5y': 1827, '10y': 3653, max: 36530 }
 
 function rangeStart(range) {
   const days = RANGE_DAYS[range] ?? RANGE_DAYS['1y']
@@ -106,6 +106,7 @@ export function registerSeriesRoutes(router, { db, adapters, config }) {
   })
 
   router.get('/api/v1/catalog', (_req, res) => {
+    const coverage = new Map((db.seriesSummary?.() ?? []).map((s) => [s.id, s]))
     sendJson(
       res,
       200,
@@ -113,16 +114,23 @@ export function registerSeriesRoutes(router, { db, adapters, config }) {
         {
           profile: config.profile,
           capabilities: adapters.capabilities,
-          sources: adapters.series.map((s) => ({
-            id: s.id,
-            label: s.label,
-            source: s.source,
-            dataset: s.dataset,
-            market: s.market,
-            freq: s.freq,
-            unit: s.unit,
-            caliber: s.caliber,
-          })),
+          sources: adapters.series.map((s) => {
+            const c = coverage.get(s.id)
+            return {
+              id: s.id,
+              label: s.label,
+              source: s.source,
+              dataset: s.dataset,
+              market: s.market,
+              freq: s.freq,
+              unit: s.unit,
+              caliber: s.caliber,
+              first: c?.first ?? null,
+              last: c?.last ?? null,
+              points: c?.points ?? 0,
+              latest: c?.latest ?? null,
+            }
+          }),
           snapshots: adapters.snapshots.map((s) => ({ id: s.id, label: s.label, source: s.source })),
         },
         { source: 'registry', asOf: new Date().toISOString().slice(0, 10) },

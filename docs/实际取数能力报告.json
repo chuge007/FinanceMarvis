@@ -1,0 +1,280 @@
+{
+  "generated_at": "2026-12-01T16:21:10.822330",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "total_cases": 17,
+  "ok": 11,
+  "failed": 6,
+  "total_rows": 10153,
+  "results": [
+    {
+      "project": "akshare",
+      "interface": "stock_zh_a_hist",
+      "note": "A股日线前复权",
+      "ts": "2026-12-01T16:20:30.588940",
+      "ok": false,
+      "error": "OTHER",
+      "message": "AttributeError: stock_zh_a_hist 已在 1.20.46 更名为 stock_zh_a_hist_em，请改用 ak.stock_zh_a_hist_em；参数与返回的列也可能有调整，用 ak.interface_info(\"stock_zh_a_hist_em\") 查看。完整对照见 https://akshare.akfamily.xyz/changelog.html#changelog-renam",
+      "elapsed_sec": 1.65,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "akshare",
+      "interface": "stock_individual_info_em",
+      "note": "个股信息",
+      "ts": "2026-12-01T16:20:32.837963",
+      "ok": false,
+      "error": "OTHER",
+      "message": "Push2RateLimitError: 东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，当前 IP 被临时限流。首次限流一般约 5 分钟后恢复，反复触发后可能需要 40 分钟以上；等待期间不要重复调用东方财富的行情接口，否则会延长限流。",
+      "elapsed_sec": 0.23,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "akshare",
+      "interface": "stock_zh_a_spot_em",
+      "note": "A股全市场实时快照",
+      "ts": "2026-12-01T16:20:33.665109",
+      "ok": false,
+      "error": "OTHER",
+      "message": "Push2RateLimitError: 东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，当前 IP 被临时限流。首次限流一般约 5 分钟后恢复，反复触发后可能需要 40 分钟以上；等待期间不要重复调用东方财富的行情接口，否则会延长限流。",
+      "elapsed_sec": 0.41,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "akshare",
+      "interface": "macro_china_cpi",
+      "note": "中国CPI",
+      "ts": "2026-12-01T16:20:34.672401",
+      "ok": true,
+      "rows": 226,
+      "fields": [
+        "月份",
+        "全国-当月",
+        "全国-同比增长",
+        "全国-环比增长",
+        "全国-累计",
+        "城市-当月",
+        "城市-同比增长",
+        "城市-环比增长",
+        "城市-累计",
+        "农村-当月",
+        "农村-同比增长",
+        "农村-环比增长",
+        "农村-累计"
+      ],
+      "elapsed_sec": 0.58
+    },
+    {
+      "project": "akshare",
+      "interface": "fund_open_fund_info_em",
+      "note": "基金净值",
+      "ts": "2026-12-01T16:20:35.854284",
+      "ok": true,
+      "rows": 3684,
+      "fields": [
+        "净值日期",
+        "单位净值",
+        "日增长率"
+      ],
+      "elapsed_sec": 0.43
+    },
+    {
+      "project": "akshare",
+      "interface": "futures_zh_daily_sina",
+      "note": "期货日线",
+      "ts": "2026-12-01T16:20:36.883408",
+      "ok": true,
+      "rows": 4292,
+      "fields": [
+        "date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "hold",
+        "settle"
+      ],
+      "elapsed_sec": 0.87
+    },
+    {
+      "project": "akshare",
+      "interface": "stock_lhb_detail_em",
+      "note": "龙虎榜",
+      "ts": "2026-12-01T16:20:38.356002",
+      "ok": true,
+      "rows": 161,
+      "fields": [
+        "序号",
+        "代码",
+        "名称",
+        "上榜日",
+        "解读",
+        "收盘价",
+        "涨跌幅",
+        "龙虎榜净买额",
+        "龙虎榜买入额",
+        "龙虎榜卖出额",
+        "龙虎榜成交额",
+        "市场总成交额",
+        "净买额占总成交比",
+        "成交额占总成交比",
+        "换手率",
+        "流通市值",
+        "上榜原因",
+        "上榜后1日",
+        "上榜后2日",
+        "上榜后5日"
+      ],
+      "elapsed_sec": 1.28
+    },
+    {
+      "project": "baostock",
+      "interface": "query_history_k_data_plus",
+      "note": "沪深日线",
+      "ts": "2026-12-01T16:20:40.235806",
+      "ok": true,
+      "rows": 242,
+      "fields": [],
+      "elapsed_sec": 4.37
+    },
+    {
+      "project": "efinance",
+      "interface": "stock.get_quote_history",
+      "note": "A股历史行情",
+      "ts": "2026-12-01T16:20:45.204974",
+      "ok": true,
+      "rows": 242,
+      "fields": [
+        "股票名称",
+        "股票代码",
+        "日期",
+        "开盘",
+        "收盘",
+        "最高",
+        "最低",
+        "成交量",
+        "成交额",
+        "振幅",
+        "涨跌幅",
+        "涨跌额",
+        "换手率"
+      ],
+      "elapsed_sec": 0.93
+    },
+    {
+      "project": "yfinance",
+      "interface": "download AAPL 1y",
+      "note": "美股日线",
+      "ts": "2026-12-01T16:20:46.735797",
+      "ok": true,
+      "rows": 0,
+      "fields": [
+        "('Adj Close', 'AAPL')",
+        "('Close', 'AAPL')",
+        "('High', 'AAPL')",
+        "('Low', 'AAPL')",
+        "('Open', 'AAPL')",
+        "('Volume', 'AAPL')"
+      ],
+      "elapsed_sec": 2.37
+    },
+    {
+      "project": "yfinance",
+      "interface": "download ^GSPC 1y",
+      "note": "标普500指数",
+      "ts": "2026-12-01T16:20:49.709169",
+      "ok": true,
+      "rows": 0,
+      "fields": [
+        "('Adj Close', '^GSPC')",
+        "('Close', '^GSPC')",
+        "('High', '^GSPC')",
+        "('Low', '^GSPC')",
+        "('Open', '^GSPC')",
+        "('Volume', '^GSPC')"
+      ],
+      "elapsed_sec": 2.1
+    },
+    {
+      "project": "fredapi",
+      "interface": "get_series DGS10",
+      "note": "美债10Y（需 FRED API Key）",
+      "ts": "2026-12-01T16:20:52.414127",
+      "ok": false,
+      "error": "AUTH_REQUIRED",
+      "message": "ValueError: You need to set a valid API key. You can set it in 3 ways:\npass the string with api_key, or set api_key_file to a\nfile with the api key in the first line, or set the\nenvironment variable 'FRED_API_KEY",
+      "elapsed_sec": 0.01,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "wbgapi",
+      "interface": "data.DataFrame GDP",
+      "note": "中国GDP",
+      "ts": "2026-12-01T16:20:53.022268",
+      "ok": true,
+      "rows": 1,
+      "fields": [
+        "YR2015",
+        "YR2016",
+        "YR2017",
+        "YR2018",
+        "YR2019",
+        "YR2020",
+        "YR2021",
+        "YR2022",
+        "YR2023"
+      ],
+      "elapsed_sec": 4.72
+    },
+    {
+      "project": "ccxt",
+      "interface": "binance.fetch_ticker",
+      "note": "BTC现价",
+      "ts": "2026-12-01T16:20:58.347818",
+      "ok": false,
+      "error": "NETWORK",
+      "message": "NetworkError: binance GET https://api.binance.com/api/v3/exchangeInfo",
+      "elapsed_sec": 1.68,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "ccxt",
+      "interface": "binance.fetch_ohlcv",
+      "note": "BTC日线100根",
+      "ts": "2026-12-01T16:21:00.628778",
+      "ok": false,
+      "error": "NETWORK",
+      "message": "NetworkError: binance GET https://api.binance.com/api/v3/exchangeInfo",
+      "elapsed_sec": 0.6,
+      "rows": 0,
+      "fields": []
+    },
+    {
+      "project": "edgartools",
+      "interface": "Company.get_filings 10-K",
+      "note": "SEC 10-K 文件",
+      "ts": "2026-12-01T16:21:01.826935",
+      "ok": true,
+      "rows": 3,
+      "fields": [],
+      "elapsed_sec": 4.93
+    },
+    {
+      "project": "pandas-datareader",
+      "interface": "get_data_fred DGS10",
+      "note": "FRED 美债10Y（无需 Key）",
+      "ts": "2026-12-01T16:21:07.355529",
+      "ok": true,
+      "rows": 1302,
+      "fields": [
+        "DGS10"
+      ],
+      "elapsed_sec": 2.87
+    }
+  ]
+}

@@ -13,10 +13,12 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 import threading
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LIB_NAMES = (
@@ -330,6 +332,247 @@ def call(method, params):
         except Exception as exc:  # noqa: BLE001
             return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 
+    if method == 'akshare.financials_bulk':
+        akshare = load_lib('akshare')
+        if akshare is None:
+            return missing_lib('akshare')
+        report_date = str(params.get('date') or '20260930')
+        try:
+            balance_rows = rows_of(akshare.stock_zcfz_em(date=report_date))
+            income_rows = rows_of(akshare.stock_lrb_em(date=report_date))
+            cash_rows = rows_of(akshare.stock_xjll_em(date=report_date))
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+        def to_num(value):
+            try:
+                number = float(value)
+                return None if number != number else number
+            except (TypeError, ValueError):
+                return None
+
+        balance_map = {str(r.get('股票代码')): r for r in balance_rows}
+        income_map = {str(r.get('股票代码')): r for r in income_rows}
+        cash_map = {str(r.get('股票代码')): r for r in cash_rows}
+        out = []
+        for code, balance in balance_map.items():
+            income = income_map.get(code) or {}
+            cash = cash_map.get(code) or {}
+            revenue = to_num(income.get('营业总收入'))
+            net_profit = to_num(income.get('净利润'))
+            cost = to_num(income.get('营业总支出-营业支出'))
+            equity = to_num(balance.get('股东权益合计'))
+            assets = to_num(balance.get('资产-总资产'))
+            liability = to_num(balance.get('负债-总负债'))
+            debt_ratio = None
+            if assets and liability is not None:
+                debt_ratio = liability / assets * 100
+            else:
+                debt_ratio = to_num(balance.get('资产负债率'))
+            roe = net_profit / equity * 100 if equity and net_profit is not None else None
+            gross_margin = (revenue - cost) / revenue * 100 if revenue and cost is not None else None
+            pub_date = income.get('公告日期') or balance.get('公告日期') or cash.get('公告日期')
+            out.append({
+                'symbol': code,
+                'name': income.get('股票简称') or balance.get('股票简称') or code,
+                'market': 'CN',
+                'asOf': report_date,
+                'pubDate': pub_date,
+                'revenue': revenue,
+                'netProfit': net_profit,
+                'roe': roe,
+                'grossMargin': gross_margin,
+                'debtRatio': debt_ratio,
+                'revenueGrowth': to_num(income.get('营业总收入同比')),
+                'profitGrowth': to_num(income.get('净利润同比')),
+                'operatingCashFlow': to_num(cash.get('经营性现金流-现金流量净额')),
+                'pe': None,
+                'pb': None,
+                'marketCap': None,
+                'source': 'akshare-eastmoney',
+            })
+        return ok({'rows': out, 'date': report_date, 'count': len(out)}, method), 200
+
+    if method == 'akshare.market_activity':
+        akshare = load_lib('akshare')
+        if akshare is None:
+            return missing_lib('akshare')
+        try:
+            rows = rows_of(akshare.stock_market_activity_legu())
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+        data = {str(r.get('item')): r.get('value') for r in rows}
+
+        def number(key):
+            try:
+                value = float(data.get(key))
+                return None if value != value else value
+            except (TypeError, ValueError):
+                return None
+
+        return ok({
+            'rows': rows,
+            'data': {
+                'up': number('上涨'),
+                'down': number('下跌'),
+                'flat': number('平盘'),
+                'suspended': number('停牌'),
+                'limitUp': number('涨停'),
+                'limitDown': number('跌停'),
+                'realLimitUp': number('真实涨停'),
+                'realLimitDown': number('真实跌停'),
+                'activity': data.get('活跃度'),
+                'asOf': str(data.get('统计日期') or ''),
+            },
+        }, method), 200
+
+    if method == 'akshare.limit_pool':
+        akshare = load_lib('akshare')
+        if akshare is None:
+            return missing_lib('akshare')
+        pool = params.get('pool', 'up')
+        date = str(params.get('date') or datetime.now().strftime('%Y%m%d'))
+        try:
+            if pool == 'down':
+                rows = rows_of(akshare.stock_zt_pool_dtgc_em(date=date))
+            else:
+                rows = rows_of(akshare.stock_zt_pool_em(date=date))
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+
+        def to_num(value):
+            try:
+                number = float(value)
+                return None if number != number else number
+            except (TypeError, ValueError):
+                return None
+
+        out = []
+        for row in rows:
+            streak_key = '连续跌停' if pool == 'down' else '连板数'
+            seal_key = '封单资金' if pool == 'down' else '封板资金'
+            out.append({
+                'code': row.get('代码'),
+                'name': row.get('名称'),
+                'changePct': to_num(row.get('涨跌幅')),
+                'price': to_num(row.get('最新价')),
+                'turnover': to_num(row.get('成交额')),
+                'industry': row.get('所属行业'),
+                'limitStreak': to_num(row.get(streak_key)),
+                'sealAmount': to_num(row.get(seal_key)),
+            })
+        out.sort(key=lambda item: (item.get('limitStreak') or 0, item.get('sealAmount') or 0), reverse=True)
+        return ok({'rows': out[:20], 'pool': pool, 'date': date}, method), 200
+
+    if method == 'baostock.universe':
+        baostock = load_lib('baostock')
+        if baostock is None:
+            return missing_lib('baostock')
+        day = params.get('day') or datetime.now().strftime('%Y-%m-%d')
+        scope = params.get('scope', 'hs300')
+        rows = []
+        source = 'hs300' if scope != 'all' else 'all'
+        day_candidates = []
+        try:
+            base_day = datetime.strptime(day, '%Y-%m-%d')
+        except ValueError:
+            base_day = datetime.now()
+        for offset in range(0, 6):
+            candidate = base_day - timedelta(days=offset)
+            if candidate.weekday() < 5:
+                day_candidates.append(candidate.strftime('%Y-%m-%d'))
+        try:
+            for attempt in range(3):
+                login = baostock.login()
+                if getattr(login, 'error_code', '0') != '0':
+                    time.sleep(2)
+                    continue
+                try:
+                    if scope != 'all':
+                        q = baostock.query_hs300_stocks()
+                        hs = []
+                        while q.error_code == '0' and q.next():
+                            hs.append(dict(zip(q.fields, q.get_row_data())))
+                        if hs:
+                            rows = [
+                                {'code': r.get('code'), 'name': r.get('code_name'), 'tradeStatus': '1'}
+                                for r in hs if r.get('code')
+                            ]
+                            source = 'hs300'
+                            break
+                    for trade_day in day_candidates:
+                        q2 = baostock.query_all_stock(day=trade_day)
+                        all_rows = []
+                        while q2.error_code == '0' and q2.next():
+                            all_rows.append(dict(zip(q2.fields, q2.get_row_data())))
+                        filtered = [r for r in all_rows if re.match(r'^(sh\.6|sz\.0|sz\.3|bj\.)', str(r.get('code', '')))]
+                        if filtered:
+                            rows = [
+                                {'code': r.get('code'), 'name': r.get('code_name'), 'tradeStatus': r.get('tradeStatus', '1')}
+                                for r in filtered
+                            ]
+                            source = 'all'
+                            day = trade_day
+                            break
+                    if rows:
+                        break
+                finally:
+                    baostock.logout()
+                time.sleep(2)
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+        if not rows:
+            return fail('NO_DATA', '未获取到股票池'), 200
+        return ok({'rows': rows, 'day': day, 'source': source, 'scope': scope, 'count': len(rows)}, method), 200
+
+    if method == 'baostock.financials':
+        baostock = load_lib('baostock')
+        if baostock is None:
+            return missing_lib('baostock')
+        code = params.get('code', '')
+        periods = params.get('periods') or []
+        include_growth = bool(params.get('includeGrowth'))
+        result = None
+        try:
+            for attempt in range(2):
+                login = baostock.login()
+                if getattr(login, 'error_code', '0') != '0':
+                    time.sleep(2)
+                    continue
+                try:
+                    def first_row(query):
+                        rows = []
+                        while query.error_code == '0' and query.next():
+                            rows.append(dict(zip(query.fields, query.get_row_data())))
+                        return rows[0] if rows else None
+
+                    for period in periods:
+                        year = int(period[0])
+                        quarter = int(period[1])
+                        profit = first_row(baostock.query_profit_data(code=code, year=year, quarter=quarter))
+                        if not profit:
+                            continue
+                        balance = first_row(baostock.query_balance_data(code=code, year=year, quarter=quarter))
+                        growth = first_row(baostock.query_growth_data(code=code, year=year, quarter=quarter)) if include_growth else None
+                        result = {
+                            'profit': profit,
+                            'balance': balance,
+                            'growth': growth,
+                            'year': year,
+                            'quarter': quarter,
+                        }
+                        break
+                finally:
+                    baostock.logout()
+                if result:
+                    break
+                time.sleep(2)
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
+        if not result:
+            return fail('NO_DATA', '未获取到 {0} 的财报'.format(code)), 200
+        return ok(result, method), 200
+
     if method == 'baostock.kline':
         baostock = load_lib('baostock')
         if baostock is None:
@@ -450,6 +693,86 @@ def call(method, params):
         if pysdmx is None:
             return missing_lib('pysdmx')
         return fail('CAPABILITY_ERROR', 'SDMX 需指定具体 dataflow；请用 python.call(pysdmx, ...) 按 dataflow 取数'), 200
+
+    # ── BIS OTC 衍生品未偿付名义金额：半年度，官方 SDMX ─────────────────
+    if method == 'bis.otc':
+        if load_lib('pysdmx') is None:
+            return missing_lib('pysdmx')
+        try:
+            from pysdmx.api.dc import Endpoints
+            from pysdmx.api.dc.pd import PandasConnector
+
+            connector = PandasConnector(Endpoints.BIS, timeout=60)
+            flows = [f for f in connector.dataflows() if f.id == 'WS_OTC_DERIV2']
+            if not flows:
+                return fail('UPSTREAM_ERROR', 'BIS 未提供 WS_OTC_DERIV2 dataflow'), 200
+            query = (
+                "FREQ='H' and DER_TYPE='A' and DER_BASIS='C' and DER_REP_CTY='5J' "
+                "and DER_CPC='5J' and DER_CURR_LEG1='TO1' and DER_CURR_LEG2='TO1' "
+                "and DER_ISSUE_MAT='A' and DER_EX_METHOD='3'"
+            )
+            frame = connector.data(flows[0], filters=query, labels='both').reset_index()
+            if frame is None or len(frame) == 0:
+                return fail('UPSTREAM_ERROR', 'BIS OTC 衍生品返回空数据'), 200
+
+            frame['TIME_PERIOD'] = frame['TIME_PERIOD'].astype(str)
+            periods = sorted(frame['TIME_PERIOD'].unique())
+            if len(periods) < 2:
+                return fail('UPSTREAM_ERROR', 'BIS OTC 衍生品历史不足两期，无法计算变化'), 200
+            latest, previous = periods[-1], periods[-2]
+
+            def code_of(value):
+                text = str(value or '')
+                return text.split(':', 1)[0].strip()
+
+            def pick(sector_code, risk_code, period):
+                hit = frame[
+                    (frame['TIME_PERIOD'] == period)
+                    & (frame['DER_SECTOR_CPY'].map(code_of) == sector_code)
+                    & (frame['DER_RISK'].map(code_of) == risk_code)
+                    & (frame['DER_RATING'].map(code_of) == 'A')
+                    & (frame['DER_SECTOR_UDL'].map(code_of) == 'A')
+                    & (frame['DER_INSTR'].map(code_of) == 'A')
+                ]
+                if hit.empty:
+                    return None
+                value = hit.iloc[-1].get('OBS_VALUE')
+                return float(value) if value is not None and float(value) > 0 else None
+
+            risk_map = {
+                'A': '合计', 'D': '利率衍生品', 'B': '外汇衍生品', 'E': '股权衍生品',
+                'J': '商品衍生品', 'T': '信用衍生品',
+            }
+            sector_map = {'A': '全市场', 'U': '非金融客户（企业）'}
+            rows = []
+            for sector_code, sector_label in sector_map.items():
+                for risk_code, risk_label in risk_map.items():
+                    value = pick(sector_code, risk_code, latest)
+                    prev = pick(sector_code, risk_code, previous)
+                    if value is None:
+                        continue
+                    rows.append({
+                        'sectorCode': sector_code,
+                        'sector': sector_label,
+                        'riskCode': risk_code,
+                        'risk': risk_label,
+                        'period': latest,
+                        'value': value,
+                        'previousPeriod': previous,
+                        'previousValue': prev,
+                        'changePct': ((value / prev) - 1) * 100 if prev else None,
+                    })
+            if not rows:
+                return fail('UPSTREAM_ERROR', 'BIS OTC 衍生品未解析到总量口径'), 200
+            return ok({
+                'rows': rows,
+                'asOf': latest,
+                'previousPeriod': previous,
+                'unit': 'USD million',
+                'caliber': 'BIS WS_OTC_DERIV2；未偿付名义余额 net-net；半年度；全币种全期限',
+            }, method), 200
+        except Exception as exc:  # noqa: BLE001
+            return fail('UPSTREAM_ERROR', '{0}: {1}'.format(type(exc).__name__, exc)), 200
 
     # ── Google Trends 搜索热度，免 Key ───────────────────────────────────
     if method == 'pytrends.interest':

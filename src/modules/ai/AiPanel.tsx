@@ -23,6 +23,8 @@ import {
   type ChatMessage,
 } from '../../services/ai';
 import { AI_FIRST_TASK, AI_SYSTEM_PROMPT, buildDataBrief } from './context';
+import { parseAiResponse } from './structured';
+import { contextText, useAiContextStore } from '../../stores/useAiContextStore';
 
 interface AiPanelProps {
   open: boolean;
@@ -32,6 +34,11 @@ interface AiPanelProps {
 interface Turn {
   role: 'user' | 'assistant';
   content: string;
+  citations?: string[];
+  invalidCitations?: string[];
+  structured?: boolean;
+  hasEvidenceSection?: boolean;
+  hasGapSection?: boolean;
 }
 
 const MARKET_LABEL = { US: '美股', CN: 'A股' } as const;
@@ -170,7 +177,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
   }, [status, config]);
 
   const runStream = useCallback(
-    async (activeConfig: AiConfig | null) => {
+    async (activeConfig: AiConfig | null, allowedIds: string[] = []) => {
       const controller = new AbortController();
       abortRef.current = controller;
       let acc = '';
@@ -187,13 +194,15 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
           },
         });
         apiMessages.current = [...apiMessages.current, { role: 'assistant', content: acc }];
-        setTurns((prev) => [...prev, { role: 'assistant', content: acc }]);
+        const parsed = parseAiResponse(acc, allowedIds);
+        setTurns((prev) => [...prev, { role: 'assistant', content: acc, ...parsed }]);
         setStreamText('');
       } catch (err) {
         if (controller.signal.aborted) {
           if (acc.trim()) {
             apiMessages.current = [...apiMessages.current, { role: 'assistant', content: acc }];
-            setTurns((prev) => [...prev, { role: 'assistant', content: acc }]);
+            const parsed = parseAiResponse(acc, allowedIds);
+            setTurns((prev) => [...prev, { role: 'assistant', content: acc, ...parsed }]);
           }
           setStreamText('');
         } else {
@@ -217,24 +226,32 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
     setPhase('collecting');
 
     try {
-      const structureStore = useStructureStore.getState();
-      const positioning = usePositioningStore.getState();
-      const [, , news] = await Promise.all([
-        structureStore.load(market),
-        positioning.load(),
-        fetchNewsFeed(market).catch(() => [] as NewsItem[]),
-      ]);
-      const structure = useStructureStore.getState().byMarket[market] ?? null;
-      const term = usePositioningStore.getState().term;
-      const options = usePositioningStore.getState().options;
-      const resonance = buildResonance({ snapshot, term, options, structure });
-      const brief = buildDataBrief({ market, snapshot, structure, news, resonance, term });
+      // 优先只用当前页面登记的事实；旧的全量快照只在页面没有登记上下文时兜底。
+      const pageCtx = useAiContextStore.getState().context;
+      const allowedIds = pageCtx?.evidenceIds ?? [];
+      let brief = '';
+      if (pageCtx) {
+        brief = contextText(pageCtx);
+      } else {
+        const structureStore = useStructureStore.getState();
+        const positioning = usePositioningStore.getState();
+        const [, , news] = await Promise.all([
+          structureStore.load(market).catch(() => undefined),
+          positioning.load().catch(() => undefined),
+          fetchNewsFeed(market).catch(() => [] as NewsItem[]),
+        ]);
+        const structure = useStructureStore.getState().byMarket[market] ?? null;
+        const term = usePositioningStore.getState().term;
+        const options = usePositioningStore.getState().options;
+        const resonance = buildResonance({ snapshot, term, options, structure });
+        brief = buildDataBrief({ market, snapshot, structure, news, resonance, term });
+      }
       apiMessages.current = [
         { role: 'system', content: AI_SYSTEM_PROMPT },
         { role: 'user', content: `${AI_FIRST_TASK}\n${brief}\n----- 数据结束 -----` },
       ];
       setTurns([{ role: 'user', content: `总结当前${MARKET_LABEL[market]}数据` }]);
-      await runStream(status.configured ? null : config);
+      await runStream(status.configured ? null : config, allowedIds);
     } catch (err) {
       setError(err instanceof Error ? err.message : '数据收集失败');
       setPhase('idle');
@@ -248,7 +265,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
     setError(null);
     apiMessages.current = [...apiMessages.current, { role: 'user', content: question }];
     setTurns((prev) => [...prev, { role: 'user', content: question }]);
-    void runStream(status.configured ? null : config);
+    void runStream(status.configured ? null : config, useAiContextStore.getState().context?.evidenceIds ?? []);
   }, [followUp, busy, runStream, status.configured, config]);
 
   const stop = useCallback(() => {
@@ -338,14 +355,14 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
             <div className="flex items-center gap-2">
               <span className="text-[0.8125rem] font-semibold text-[#d8dce6]">AI 分析</span>
               <span
-                className="truncate rounded px-1.5 py-0.5 text-[0.5938rem]"
+                className="truncate rounded px-1.5 py-0.5 text-[0.75rem]"
                 style={{ color: statusChip.color, background: `${statusChip.color}18` }}
                 title={statusChip.text}
               >
                 {statusChip.text}
               </span>
             </div>
-            <div className="mt-0.5 text-[0.5625rem] text-[#4d5364]">
+            <div className="mt-0.5 text-[0.75rem] text-[#4d5364]">
               只总结本机已抓到的真实数据 · 不给买卖建议 · 模型输出可能有误，请自行核对
             </div>
           </div>
@@ -353,14 +370,14 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
             <button
               type="button"
               onClick={openSettings}
-              className="rounded border border-[#1a1d26] px-2 py-1 text-[0.5938rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6]"
+              className="rounded border border-[#1a1d26] px-2 py-1 text-[0.75rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6]"
             >
               设置
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-[#1a1d26] px-2 py-1 text-[0.5938rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6]"
+              className="rounded border border-[#1a1d26] px-2 py-1 text-[0.75rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6]"
             >
               关闭
             </button>
@@ -371,11 +388,11 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
           {editing ? (
             <div className="space-y-2.5">
               <div className="rounded-[0.3125rem] border border-[#1a1d26] bg-[#0f1118] p-3">
-                <div className="mb-2 text-[0.6563rem] text-[#8a8f9d]">
+                <div className="mb-2 text-[0.75rem] text-[#8a8f9d]">
                   填写一次，保存在本机浏览器，不上传。若部署方已在服务端配置模型，这里可以不填。
                 </div>
 
-                <label className="mb-1 block text-[0.5938rem] text-[#636878]">接口类型</label>
+                <label className="mb-1 block text-[0.75rem] text-[#636878]">接口类型</label>
                 <select
                   value={draft.provider}
                   onChange={(e) => applyPreset(e.target.value as AiProviderId)}
@@ -387,18 +404,18 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                     </option>
                   ))}
                 </select>
-                {presetHint && <div className="mb-2 text-[0.5625rem] leading-relaxed text-[#4d5364]">{presetHint}</div>}
+                {presetHint && <div className="mb-2 text-[0.75rem] leading-relaxed text-[#4d5364]">{presetHint}</div>}
 
-                <label className="mb-1 block text-[0.5938rem] text-[#636878]">Base URL</label>
+                <label className="mb-1 block text-[0.75rem] text-[#636878]">Base URL</label>
                 <input
                   value={draft.baseUrl}
                   onChange={(e) => setDraft((p) => ({ ...p, baseUrl: e.target.value }))}
                   placeholder="https://api.deepseek.com/v1"
                   spellCheck={false}
-                  className="mb-2 w-full rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.6563rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
+                  className="mb-2 w-full rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.75rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
                 />
 
-                <label className="mb-1 block text-[0.5938rem] text-[#636878]">API Key</label>
+                <label className="mb-1 block text-[0.75rem] text-[#636878]">API Key</label>
                 <input
                   value={draft.apiKey}
                   onChange={(e) => setDraft((p) => ({ ...p, apiKey: e.target.value }))}
@@ -406,13 +423,13 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                   type="password"
                   spellCheck={false}
                   autoComplete="off"
-                  className="mb-2 w-full rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.6563rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
+                  className="mb-2 w-full rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.75rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
                 />
                 {draft.apiKey && (
-                  <div className="mb-2 text-[0.5625rem] text-[#4d5364]">当前：{maskKey(draft.apiKey)}</div>
+                  <div className="mb-2 text-[0.75rem] text-[#4d5364]">当前：{maskKey(draft.apiKey)}</div>
                 )}
 
-                <label className="mb-1 block text-[0.5938rem] text-[#636878]">模型名</label>
+                <label className="mb-1 block text-[0.75rem] text-[#636878]">模型名</label>
                 <div className="mb-1 flex gap-1.5">
                   <input
                     value={draft.model}
@@ -420,7 +437,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                     placeholder="deepseek-chat"
                     spellCheck={false}
                     list="marvis-ai-models"
-                    className="min-w-0 flex-1 rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.6563rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
+                    className="min-w-0 flex-1 rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 font-mono text-[0.75rem] text-[#d8dce6] outline-none focus:border-[#4078ff]"
                   />
                   <datalist id="marvis-ai-models">
                     {models.map((m) => (
@@ -431,7 +448,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                     type="button"
                     onClick={() => void probeModels()}
                     disabled={probing || !draft.baseUrl}
-                    className="shrink-0 rounded border border-[#1a1d26] px-2 py-1 text-[0.5938rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6] disabled:opacity-40"
+                    className="shrink-0 rounded border border-[#1a1d26] px-2 py-1 text-[0.75rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6] disabled:opacity-40"
                   >
                     {probing ? '拉取中…' : '拉取模型'}
                   </button>
@@ -443,7 +460,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                         key={m}
                         type="button"
                         onClick={() => setDraft((p) => ({ ...p, model: m }))}
-                        className={`block w-full truncate rounded px-1.5 py-0.5 text-left font-mono text-[0.5938rem] hover:bg-[rgba(64,120,255,0.14)] ${
+                        className={`block w-full truncate rounded px-1.5 py-0.5 text-left font-mono text-[0.75rem] hover:bg-[rgba(64,120,255,0.14)] ${
                           draft.model === m ? 'text-[#4078ff]' : 'text-[#8a8f9d]'
                         }`}
                       >
@@ -453,13 +470,13 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                   </div>
                 )}
 
-                {formError && <div className="mt-2 text-[0.5938rem] text-[#f04452]">{formError}</div>}
+                {formError && <div className="mt-2 text-[0.75rem] text-[#f04452]">{formError}</div>}
 
                 <div className="mt-3 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={saveDraft}
-                    className="rounded bg-[#4078ff] px-3 py-1.5 text-[0.625rem] font-medium text-white hover:bg-[#3570f0]"
+                    className="rounded bg-[#4078ff] px-3 py-1.5 text-[0.75rem] font-medium text-white hover:bg-[#3570f0]"
                   >
                     保存
                   </button>
@@ -469,7 +486,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                       setEditing(false);
                       setFormError(null);
                     }}
-                    className="rounded border border-[#1a1d26] px-3 py-1.5 text-[0.625rem] text-[#8a8f9d] hover:text-[#d8dce6]"
+                    className="rounded border border-[#1a1d26] px-3 py-1.5 text-[0.75rem] text-[#8a8f9d] hover:text-[#d8dce6]"
                   >
                     取消
                   </button>
@@ -483,7 +500,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                         setEditing(false);
                         setFormError(null);
                       }}
-                      className="ml-auto rounded border border-[#1a1d26] px-2 py-1.5 text-[0.5938rem] text-[#636878] hover:text-[#f04452]"
+                      className="ml-auto rounded border border-[#1a1d26] px-2 py-1.5 text-[0.75rem] text-[#636878] hover:text-[#f04452]"
                     >
                       清空本地配置
                     </button>
@@ -494,28 +511,49 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
           ) : (
             <div className="space-y-2.5">
               {!ready && (
-                <div className="rounded-[0.3125rem] border border-[#f59e4b] bg-[rgba(245,158,75,0.07)] px-3 py-2 text-[0.6563rem] leading-relaxed text-[#f59e4b]">
+                <div className="rounded-[0.3125rem] border border-[#f59e4b] bg-[rgba(245,158,75,0.07)] px-3 py-2 text-[0.75rem] leading-relaxed text-[#f59e4b]">
                   还没有可用的模型接口。点右上角「设置」填一次 Base URL、API Key 和模型名即可，配置只保存在本机。
                 </div>
               )}
 
               {!turns.length && !streamText && !busy && ready && (
-                <div className="rounded-[0.3125rem] border border-[#1a1d26] bg-[#0f1118] px-3 py-2.5 text-[0.6563rem] leading-relaxed text-[#8a8f9d]">
-                  点下方「总结当前数据」，会把本页已抓到的风险体制、环境指标、
-                  {MARKET_LABEL[market]}结构与网页快讯一起交给模型，输出结论、变化、风险、数据缺口和跟踪点。
+                <div className="rounded-[0.3125rem] border border-[#1a1d26] bg-[#0f1118] px-3 py-2.5 text-[0.75rem] leading-relaxed text-[#8a8f9d]">
+                  点下方「总结当前数据」，只把当前页面已经显示的事实（含数据日期与来源）交给模型；
+                  页面没有登记上下文时才回退到旧快照。模型不得补充页面未显示的数据。
                 </div>
               )}
 
               {turns.map((turn, idx) =>
                 turn.role === 'user' ? (
                   <div key={idx} className="flex justify-end">
-                    <div className="max-w-[86%] rounded-[0.3125rem] bg-[rgba(64,120,255,0.16)] px-2.5 py-1.5 text-[0.6563rem] text-[#cfd6e4]">
+                    <div className="max-w-[86%] rounded-[0.3125rem] bg-[rgba(64,120,255,0.16)] px-2.5 py-1.5 text-[0.75rem] text-[#cfd6e4]">
                       {turn.content}
                     </div>
                   </div>
                 ) : (
                   <div key={idx} className="rounded-[0.3125rem] border border-[#1a1d26] bg-[#0f1118] px-3 py-2">
                     <MarkdownLite text={turn.content} />
+                    {turn.role === 'assistant' && (
+                      <div className="mt-2 border-t border-[#1a1d26] pt-2 text-[0.6875rem] leading-relaxed">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[#8b91a1]">本轮引用</span>
+                          {(turn.citations ?? []).map((id) => (
+                            <span key={id} className="rounded bg-[rgba(12,166,120,0.12)] px-1.5 py-0.5 font-mono text-[#3dd9a4]">{id}</span>
+                          ))}
+                          {(turn.invalidCitations ?? []).map((id) => (
+                            <span key={id} className="rounded bg-[rgba(247,178,103,0.12)] px-1.5 py-0.5 font-mono text-[#f7b267]" title="不在当前页可引用证据列表中">
+                              未验证 {id}
+                            </span>
+                          ))}
+                          {!(turn.citations ?? []).length && !(turn.invalidCitations ?? []).length && (
+                            <span className="text-[#f7b267]">无证据引用，按未验证解读处理</span>
+                          )}
+                        </div>
+                        {!turn.structured && <div className="mt-1 text-[#f7b267]">未按“结论/证据/反证/缺失/观察点”结构返回。</div>}
+                        {turn.structured && !turn.hasEvidenceSection && <div className="mt-1 text-[#f7b267]">缺少“证据”段。</div>}
+                        {turn.structured && !turn.hasGapSection && <div className="mt-1 text-[#f7b267]">缺少“缺失”段，数据缺口可能被省略。</div>}
+                      </div>
+                    )}
                   </div>
                 ),
               )}
@@ -528,14 +566,14 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
               )}
 
               {phase === 'collecting' && (
-                <div className="text-[0.625rem] text-[#4078ff]">正在收集本页数据（结构、快讯可能较慢）…</div>
+                <div className="text-[0.75rem] text-[#4078ff]">正在收集本页数据（结构、快讯可能较慢）…</div>
               )}
               {phase === 'generating' && !streamText && (
-                <div className="text-[0.625rem] text-[#4078ff]">模型思考中…</div>
+                <div className="text-[0.75rem] text-[#4078ff]">模型思考中…</div>
               )}
 
               {error && (
-                <div className="rounded-[0.3125rem] border border-[#f04452] bg-[rgba(240,68,82,0.06)] px-2.5 py-2 text-[0.625rem] leading-relaxed text-[#f04452]">
+                <div className="rounded-[0.3125rem] border border-[#f04452] bg-[rgba(240,68,82,0.06)] px-2.5 py-2 text-[0.75rem] leading-relaxed text-[#f04452]">
                   {error}
                 </div>
               )}
@@ -549,7 +587,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
               type="button"
               onClick={() => void summarize()}
               disabled={busy || !ready}
-              className="shrink-0 rounded bg-[#4078ff] px-3 py-1.5 text-[0.625rem] font-medium text-white hover:bg-[#3570f0] disabled:cursor-not-allowed disabled:opacity-40"
+              className="shrink-0 rounded bg-[#4078ff] px-3 py-1.5 text-[0.75rem] font-medium text-white hover:bg-[#3570f0] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {busy ? '处理中…' : turns.length ? '重新总结' : '总结当前数据'}
             </button>
@@ -557,7 +595,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
               <button
                 type="button"
                 onClick={stop}
-                className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.625rem] text-[#f59e4b] hover:border-[#2a3040]"
+                className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.75rem] text-[#f59e4b] hover:border-[#2a3040]"
               >
                 停止
               </button>
@@ -571,7 +609,7 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
                   apiMessages.current = [];
                   setError(null);
                 }}
-                className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.625rem] text-[#8a8f9d] hover:text-[#d8dce6]"
+                className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.75rem] text-[#8a8f9d] hover:text-[#d8dce6]"
               >
                 清空
               </button>
@@ -587,13 +625,13 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
               }}
               disabled={!apiMessages.current.length || busy}
               placeholder={apiMessages.current.length ? '继续追问，例如：哪些指标是滞后的？' : '先总结一次再追问'}
-              className="min-w-0 flex-1 rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 text-[0.6563rem] text-[#d8dce6] outline-none placeholder:text-[#3f4453] focus:border-[#4078ff] disabled:opacity-50"
+              className="min-w-0 flex-1 rounded border border-[#1a1d26] bg-[#090b0f] px-2 py-1.5 text-[0.75rem] text-[#d8dce6] outline-none placeholder:text-[#3f4453] focus:border-[#4078ff] disabled:opacity-50"
             />
             <button
               type="button"
               onClick={sendFollowUp}
               disabled={!followUp.trim() || busy || !apiMessages.current.length}
-              className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.625rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6] disabled:opacity-40"
+              className="shrink-0 rounded border border-[#1a1d26] px-2.5 py-1.5 text-[0.75rem] text-[#8a8f9d] hover:border-[#2a3040] hover:text-[#d8dce6] disabled:opacity-40"
             >
               发送
             </button>
