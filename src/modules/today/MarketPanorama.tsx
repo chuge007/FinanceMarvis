@@ -333,7 +333,7 @@ export function MarketPanorama() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Pill tone="info">真实数据</Pill>
-            <Pill tone="neutral">{macroItems.length + futureItems.length + fundItems.length + bondItems.length} 条序列 + 3 组快照</Pill>
+            <Pill tone="neutral">{macroItems.length + futureItems.length + fundItems.length + bondItems.length} 条序列 + 4 组快照</Pill>
           </div>
         }
       >
