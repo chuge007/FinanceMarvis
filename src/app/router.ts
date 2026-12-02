@@ -8,7 +8,7 @@
  * 从今日异常跳到研究、再刷新或前进后退，图和选中序列都不会丢。
  */
 
-export type PageId = 'today' | 'market' | 'research' | 'alpha' | 'portfolio' | 'data';
+export type PageId = 'today' | 'market' | 'research' | 'alpha' | 'anomaly' | 'portfolio' | 'data';
 export type AlphaTab = 'screen' | 'stock' | 't';
 export type MarketView = 'cross' | 'structure' | 'watchlist';
 export type PortfolioTab = 'positions' | 'risk' | 'actions' | 'journal' | 'review';
@@ -48,11 +48,12 @@ export const PAGE_LABEL: Record<PageId, string> = {
   market: '市场',
   research: '研究',
   alpha: '选股研究',
+  anomaly: '异常监测',
   portfolio: '组合',
   data: '数据',
 };
 
-const PAGES = new Set<PageId>(['today', 'market', 'research', 'alpha', 'portfolio', 'data']);
+const PAGES = new Set<PageId>(['today', 'market', 'research', 'alpha', 'anomaly', 'portfolio', 'data']);
 const ALPHA_TABS = new Set<AlphaTab>(['screen', 'stock', 't']);
 const MARKET_VIEWS = new Set<MarketView>(['cross', 'structure', 'watchlist']);
 const PORTFOLIO_TABS = new Set<PortfolioTab>(['positions', 'risk', 'actions', 'journal', 'review']);

@@ -32,6 +32,7 @@ const SYMBOLS = [
   { symbol: 'BZ=F', label: '布伦特原油期货', dataset: 'commodity:energy', market: 'global', unit: '美元/桶' },
   { symbol: 'BTC-USD', label: '比特币', dataset: 'crypto:major', market: 'global', unit: '美元' },
   { symbol: 'SPY', label: 'SPY', dataset: 'us:etf', market: 'us', unit: '美元' },
+  { symbol: 'RSP', label: '标普等权 ETF（全市场宽度代理）', dataset: 'us:etf', market: 'us', unit: '美元' },
   { symbol: 'QQQ', label: 'QQQ', dataset: 'us:etf', market: 'us', unit: '美元' },
   { symbol: 'XLK', label: '科技 XLK', dataset: 'us:sector-etf', market: 'us', unit: '美元' },
   { symbol: 'XLF', label: '金融 XLF', dataset: 'us:sector-etf', market: 'us', unit: '美元' },

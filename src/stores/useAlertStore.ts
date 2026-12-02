@@ -214,7 +214,11 @@ export const useAlertStore = create<AlertState>((set, get) => ({
         return updated;
       });
       set({ alerts: next, refreshing: false, storageNote: workspaceStorageNote() });
-      for (const alert of changed) await putWorkspace('watchlist', alert.id, toPayload(alert));
+      for (const alert of changed) {
+        await putWorkspace('watchlist', alert.id, toPayload(alert));
+        // 自动轮询命中时同样推送通知，与 checkAlert 保持一致（触发只代表需要复核，不下单）。
+        notifyTriggered(alert);
+      }
     } catch (err) {
       console.error('[Watchlist] refreshTriggers failed:', err);
       set({ refreshing: false });
@@ -249,10 +253,7 @@ export const useAlertStore = create<AlertState>((set, get) => ({
         };
         set((state) => ({ alerts: state.alerts.map((a) => (a.id === alert.id ? updated : a)) }));
         await putWorkspace('watchlist', alert.id, toPayload(updated));
-        if (alert.notifyDesktop && 'Notification' in window && Notification.permission === 'granted') {
-          new Notification('交易告警', { body: `${alert.symbol}: ${alert.message}`, icon: '/icon.png' });
-        }
-        if (alert.notifySound) playAlertSound();
+        notifyTriggered(alert);
       }
     })();
   },
@@ -285,6 +286,18 @@ function generateAlertMessage(condition: AlertCondition, symbol: string, value: 
   }
 }
 
+/** 触发推送：桌面通知 + 声音；权限未授予或不支持时静默降级。 */
+function notifyTriggered(alert: Alert): void {
+  if (alert.notifyDesktop && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('交易告警', { body: `${alert.symbol}: ${alert.message}`, icon: '/icon.png' });
+    } catch {
+      /* 某些 WebView 不允许构造 Notification，静默 */
+    }
+  }
+  if (alert.notifySound) playAlertSound();
+}
+
 function playAlertSound() {
   try {
     const audio = new Audio('/alert.mp3');
@@ -293,6 +306,23 @@ function playAlertSound() {
   } catch {
     /* 没有音频文件/自动播放被阻止时静默 */
   }
+}
+
+/** 自动轮询的单例句柄；启动后每 60 秒评估一次已启用的告警规则。 */
+let alertPollTimer: ReturnType<typeof setInterval> | null = null;
+
+export function startAlertPolling(intervalMs = 60_000): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  if (alertPollTimer) return () => undefined;
+  const tick = () => {
+    const store = useAlertStore.getState();
+    if (store.alerts.length) void store.refreshTriggers();
+  };
+  alertPollTimer = setInterval(tick, intervalMs);
+  return () => {
+    if (alertPollTimer) clearInterval(alertPollTimer);
+    alertPollTimer = null;
+  };
 }
 
 /** 兼容旧页面：请求桌面通知权限；不支持时返回 unsupported。 */

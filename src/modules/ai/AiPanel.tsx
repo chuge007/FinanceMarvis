@@ -228,11 +228,10 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
     try {
       // 优先只用当前页面登记的事实；旧的全量快照只在页面没有登记上下文时兜底。
       const pageCtx = useAiContextStore.getState().context;
-      const allowedIds = pageCtx?.evidenceIds ?? [];
-      let brief = '';
-      if (pageCtx) {
-        brief = contextText(pageCtx);
-      } else {
+      const globalCtx = useAiContextStore.getState().global;
+      const allowedIds = [...new Set([...(globalCtx?.evidenceIds ?? []), ...(pageCtx?.evidenceIds ?? [])])];
+      let brief = contextText(pageCtx, globalCtx);
+      if (!pageCtx && !globalCtx) {
         const structureStore = useStructureStore.getState();
         const positioning = usePositioningStore.getState();
         const [, , news] = await Promise.all([
@@ -265,7 +264,9 @@ export const AiPanel = memo(function AiPanel({ open, onClose }: AiPanelProps) {
     setError(null);
     apiMessages.current = [...apiMessages.current, { role: 'user', content: question }];
     setTurns((prev) => [...prev, { role: 'user', content: question }]);
-    void runStream(status.configured ? null : config, useAiContextStore.getState().context?.evidenceIds ?? []);
+    const s = useAiContextStore.getState();
+    const ids = [...new Set([...(s.global?.evidenceIds ?? []), ...(s.context?.evidenceIds ?? [])])];
+    void runStream(status.configured ? null : config, ids);
   }, [followUp, busy, runStream, status.configured, config]);
 
   const stop = useCallback(() => {

@@ -29,6 +29,7 @@ import { buildAssistantBrief } from '../../core/market/summary';
 import { EvidenceDrawer } from '../../shared/components/EvidenceDrawer';
 import { CrossAssetTable } from '../../shared/components/CrossAssetTable';
 import { MarketPanorama } from './MarketPanorama';
+import { EventBattlePanel } from './EventBattlePanel';
 import {
   Button,
   Divider,
@@ -125,6 +126,7 @@ export function TodayPage() {
   const setAiContext = useAiContextStore((s) => s.set);
   const snap = useSnapshot<BreadthSnap | SectorFlowSnap | OptionsSnap | CotSnap | CalendarSnap>([
     'cn:breadth',
+    'cn:market-activity',
     'cn:sector-flow',
     'us:options-sentiment',
     'positioning:cot',
@@ -152,6 +154,11 @@ export function TodayPage() {
   }, [loadPositions, loadDecisions, loadAlerts, refreshTriggers]);
 
   const breadth = snap.data?.snapshots?.['cn:breadth'] as BreadthSnap | undefined;
+  const marketActivity = snap.data?.snapshots?.['cn:market-activity'] as {
+    available?: boolean;
+    data?: { up?: number | null; down?: number | null };
+    asOf?: string;
+  } | undefined;
   const sectorFlow = snap.data?.snapshots?.['cn:sector-flow'] as SectorFlowSnap | undefined;
   const options = snap.data?.snapshots?.['us:options-sentiment'] as OptionsSnap | undefined;
   const cot = snap.data?.snapshots?.['positioning:cot'] as CotSnap | undefined;
@@ -444,11 +451,12 @@ export function TodayPage() {
                     { fact: byId['yahoo:^GSPC'], label: '标普 500' },
                     { fact: byId['cn:index:sh000300'], label: '沪深 300' },
                     { label: 'A股行业宽度', value: breadth?.up != null ? `${breadth.up} 涨 / ${breadth.down ?? 0} 跌` : '缺', date: breadth?.asOf },
+                    { label: 'A股全市场涨跌', value: marketActivity?.available && marketActivity.data?.up != null ? `${marketActivity.data.up} 涨 / ${marketActivity.data.down ?? 0} 跌` : '未取到', date: marketActivity?.asOf },
                   ]
                 : [
                     { fact: byId['yahoo:^GSPC'], label: '标普 500' },
                     { fact: byId['yahoo:^RUT'], label: '罗素 2000' },
-                    { label: '美股全市场宽度', value: '未接入', date: '—' },
+                    { fact: byId['yahoo:RSP'], label: '标普等权 RSP（宽度代理）' },
                   ]
             }
             onEvidence={setEvidence}
@@ -594,6 +602,13 @@ export function TodayPage() {
               </div>
             )}
           </Panel>
+
+          <EventBattlePanel
+            events={upcoming}
+            positions={positions}
+            watch={alerts.map((a) => ({ symbol: a.symbol, name: a.name }))}
+            asOf={calendar?.asOf ?? calendar?._fetchedAt ?? null}
+          />
 
           <Panel title="数据状态" subtitle="缺数据、陈旧与来源失败分开标注，不把数据故障当市场信号。">
             <div className="space-y-2 text-[0.8125rem]">

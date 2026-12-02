@@ -25,6 +25,8 @@ const KINDS = new Set([
   'research-view',
   'plan',
   'review',
+  'nav',
+  'alert-event',
 ])
 const MAX_PAYLOAD = 320 * 1024
 const VERSIONED_KINDS = new Set(['position', 'trade', 'watchlist', 'profile', 'plan', 'review'])

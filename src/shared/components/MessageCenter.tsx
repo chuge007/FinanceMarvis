@@ -6,9 +6,12 @@ import { useEffect, useMemo } from 'react';
 import { useAlertStore } from '../../stores/useAlertStore';
 import { useAppStore } from '../../stores/useAppStore';
 import { useMessageStore, type MessageItem } from '../../stores/useMessageStore';
+import { useDecisionStore } from '../../stores/useDecisionStore';
 import { useHealth, useSnapshot } from '../../core/data/hooks';
 import { useMarketFacts } from '../../core/market/useMarketFacts';
 import { buildEvents, type StructureInput } from '../../core/market/insights';
+
+const recordedAlertRules = new Set<string>();
 
 interface BreadthSnap {
   available?: boolean;
@@ -80,6 +83,40 @@ export function MessageCenter() {
   const loadAlerts = useAlertStore((s) => s.loadAlerts);
   const refreshTriggers = useAlertStore((s) => s.refreshTriggers);
   const setItems = useMessageStore((s) => s.setItems);
+  const decisions = useDecisionStore((s) => s.entries);
+  const loadDecisions = useDecisionStore((s) => s.load);
+  const addDecision = useDecisionStore((s) => s.add);
+
+  useEffect(() => {
+    void loadDecisions();
+  }, [loadDecisions]);
+
+  // 触发 → 决策 → 复盘：只建一次，不重复写入。
+  useEffect(() => {
+    const recorded = new Set(decisions.map((d) => d.ruleId).filter(Boolean));
+    for (const alert of alerts.filter((a) => a.enabled && a.triggered && a.triggeredAt)) {
+      const ruleId = `alert:${alert.id}:${alert.triggeredAt}`;
+      if (recorded.has(ruleId) || recordedAlertRules.has(ruleId)) continue;
+      recordedAlertRules.add(ruleId);
+      void addDecision({
+        title: `观察触发：${alert.symbol} ${alert.message}`,
+        object: alert.symbol,
+        action: '复核触发时的行情与资金证据，决定是否采用/忽略。',
+        kind: 'action',
+        ruleId,
+        basis: [
+          { label: '触发条件', value: alert.message, asOf: alert.conditionSnapshot?.asOf ?? null, source: 'watchlist' },
+          { label: '触发时价格', value: String(alert.conditionSnapshot?.price ?? alert.currentValue ?? '—'), asOf: alert.conditionSnapshot?.asOf ?? null, source: alert.conditionSnapshot?.source ?? 'watchlist' },
+          { label: '触发原因', value: alert.conditionSnapshot?.reason ?? alert.message, source: 'watchlist' },
+        ],
+        trigger: alert.message,
+        invalidation: '价格回到条件另一侧，或资金证据与触发时相反。',
+        risk: '触发只代表需要复核，不等于交易信号。',
+        status: 'pending',
+        reviewAt: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
+      });
+    }
+  }, [alerts, decisions, addDecision]);
 
   useEffect(() => {
     void loadAlerts().then(() => refreshTriggers());

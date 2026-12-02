@@ -12,6 +12,7 @@ import { deleteWorkspace, listWorkspace, putWorkspace, workspaceStorageNote } fr
 import { dbService } from '../services/storage/indexedDB';
 import { resolveQuotes, type ResolvedQuote } from '../services/marketPrice';
 import { positionMetrics, summarizePortfolio, realizedPnl } from '../core/portfolio/valuation';
+import type { NavPoint } from '../core/risk/portfolioRisk';
 
 export type PositionMarket = 'CN' | 'US' | 'HK' | 'CRYPTO' | 'OTHER';
 export type AssetClass = 'stock' | 'etf' | 'option' | 'future' | 'bond' | 'crypto' | 'other';
@@ -126,6 +127,7 @@ interface PortfolioState {
   cash: number;
   summary: PortfolioSummary;
   trades: TradeRecord[];
+  nav: NavPoint[];
   loading: boolean;
   quotesLoading: boolean;
   error: string | null;
@@ -145,6 +147,8 @@ interface PortfolioState {
   addTrade: (input: TradeInput) => Promise<TradeRecord>;
   executeTrade: (trade: Omit<TradeRecord, 'id' | 'timestamp'>) => Promise<void>;
   loadTrades: () => Promise<void>;
+  loadNav: () => Promise<void>;
+  recordNav: (date?: string) => Promise<{ ok: boolean; reason?: string }>;
   calculateSummary: () => void;
 }
 
@@ -395,6 +399,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
   cash: 0,
   summary: emptySummary(),
   trades: [],
+  nav: [],
   loading: false,
   quotesLoading: false,
   error: null,
@@ -461,6 +466,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
       });
       void get().refreshQuotes();
       void get().loadTrades();
+      void get().loadNav();
     } catch (err) {
       set({ loading: false, error: err instanceof Error ? err.message : '工作区读取失败' });
     }
@@ -712,6 +718,34 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     } catch {
       set({ trades: [] });
     }
+  },
+
+  loadNav: async () => {
+    try {
+      const rows = await listWorkspace<NavPoint>('nav');
+      const nav = rows
+        .map((r) => r.payload)
+        .filter((p) => p && Number.isFinite(Number(p.value)) && Number(p.value) > 0)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      set({ nav });
+    } catch {
+      set({ nav: [] });
+    }
+  },
+
+  recordNav: async (date) => {
+    const { summary, positions, quotesAsOf } = get();
+    if (!positions.length || !(summary.totalAssets > 0)) {
+      return { ok: false, reason: '没有持仓或总资产为 0，不记录净值。' };
+    }
+    const day = date ?? new Date().toISOString().slice(0, 10);
+    const point: NavPoint = {
+      date: day,
+      value: summary.totalAssets,
+    };
+    await putWorkspace('nav', day, { ...point, cash: summary.cash, positionCount: positions.length, quotesAsOf: quotesAsOf ?? null, note: '本机手工记录；行情来自真实快照或手工估值' });
+    await get().loadNav();
+    return { ok: true };
   },
 
   calculateSummary: () => {

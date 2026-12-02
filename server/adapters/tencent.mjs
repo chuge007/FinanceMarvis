@@ -262,6 +262,18 @@ export const SNAPSHOTS = [
     },
   },
   {
+    id: 'cn:etf-quotes',
+    label: 'A股宽基 ETF 快照（对冲代理）',
+    source: 'tencent-quote',
+    ttlSec: 60,
+    async fetch(ctx) {
+      const rows = await fetchQuoteBatch(ctx, 'sh510300,sh510050,sh588000')
+      return rows.length
+        ? { available: true, caliber: '腾讯 ETF 快照；仅价格与涨跌幅，不含期权链/希腊值', quotes: rows }
+        : { available: false, reason: '腾讯 ETF 快照返回空' }
+    },
+  },
+  {
     id: 'us:quotes',
     label: '美股主要指数快照',
     source: 'tencent-quote',

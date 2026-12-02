@@ -1,1 +1,0 @@
-export { useVolatility } from './useMacroRisk';

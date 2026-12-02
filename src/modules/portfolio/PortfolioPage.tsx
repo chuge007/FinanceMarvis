@@ -10,6 +10,10 @@ import { useAppStore } from '../../stores/useAppStore';
 import { usePortfolioStore, type Position, type PositionInput } from '../../stores/usePortfolioStore';
 import { useDecisionStore, OUTCOME_LABEL, dueForReview, outcomeStats, type DecisionEntry, type DecisionOutcome } from '../../stores/useDecisionStore';
 import { useAlertStore } from '../../stores/useAlertStore';
+import { useProfileStore } from '../../stores/useProfileStore';
+import { PositionSizingPanel } from './PositionSizingPanel';
+import { NavRiskPanel } from './NavRiskPanel';
+import { HedgeProxyPanel } from './HedgeProxyPanel';
 import { useMarketFacts } from '../../core/market/useMarketFacts';
 import { buildActions, buildMarketState, portfolioRisk, type ActionCard, type StructureInput } from '../../core/market/insights';
 import { useSnapshot } from '../../core/data/hooks';
@@ -508,6 +512,8 @@ function RiskPanel({
 }) {
   return (
     <div className="space-y-4">
+      <NavRiskPanel />
+      <HedgeProxyPanel />
       <Panel title="集中度与暴露" subtitle="只用当前台账能算出的部分；VaR、回撤等需要逐日持仓序列，未积累时明确写不可计算。">
         {positions.length === 0 ? (
           <Empty>没有持仓，无法计算暴露。先到「持仓」录入。</Empty>
@@ -562,6 +568,8 @@ function RiskPanel({
 
 function ActionsPanel() {
   const positions = usePortfolioStore((s) => s.positions);
+  const summary = usePortfolioStore((s) => s.summary);
+  const profile = useProfileStore((s) => s.profile);
   const market = useAppStore((s) => s.market);
   const factsState = useMarketFacts();
   const snap = useSnapshot(['cn:breadth', 'cn:sector-flow', 'us:options-sentiment', 'positioning:cot']);
@@ -604,6 +612,7 @@ function ActionsPanel() {
 
   return (
     <div className="space-y-4">
+      <PositionSizingPanel positions={positions} summary={summary} maxLossPct={profile?.maxLossPct ?? null} />
       <Panel title="当前市场状态" subtitle="动作参考从这四行状态与真实持仓推导；冲突时会在卡片里写明。">
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
           {state.rows.map((row) => (

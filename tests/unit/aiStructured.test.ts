@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAiResponse } from '../../src/modules/ai/structured';
+import { contextText } from '../../src/stores/useAiContextStore';
 
 const text = [
   '## 结论',
@@ -37,5 +38,19 @@ describe('parseAiResponse', () => {
     const parsed = parseAiResponse('直接给一句结论。', []);
     expect(parsed.structured).toBe(false);
     expect(parsed.hasEvidenceSection).toBe(false);
+  });
+});
+
+describe('global AI context', () => {
+  it('全局上下文与页面上下文都进入提示词且证据ID合并', () => {
+    const text = contextText(
+      { page: 'today', label: '今日', lines: ['主线：利率上行'], evidenceIds: ['fred:DFII10'] },
+      { page: 'global', label: '全局助理上下文', lines: ['持仓：0 笔'], evidenceIds: ['portfolio:summary'] },
+    );
+    expect(text).toContain('全局助理上下文');
+    expect(text).toContain('持仓：0 笔');
+    expect(text).toContain('【当前页面】今日');
+    expect(text).toContain('fred:DFII10');
+    expect(text).toContain('portfolio:summary');
   });
 });

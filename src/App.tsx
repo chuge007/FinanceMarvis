@@ -11,15 +11,20 @@ import { useCatalog, useHealth } from './core/data/hooks';
 import { dbService } from './services/storage/indexedDB';
 import { useProfileStore } from './stores/useProfileStore';
 import { useMessageStore } from './stores/useMessageStore';
+import { startAlertPolling } from './stores/useAlertStore';
 import { TodayPage } from './modules/today/TodayPage';
 import { UiScaleControl } from './shared/components/UiScaleControl';
 import { MessageCenter } from './shared/components/MessageCenter';
 import { MessageDrawer } from './shared/components/MessageDrawer';
+import { GlobalAiContext } from './shared/components/GlobalAiContext';
+import { GlobalEvidenceDrawer } from './shared/components/GlobalEvidenceDrawer';
+import { useEvidenceStore } from './stores/useEvidenceStore';
 import { Button, Pill, inputCls } from './shared/ui';
 
 const MarketPage = lazy(() => import('./modules/market/MarketPage').then((m) => ({ default: m.MarketPage })));
 const ChartWorkbench = lazy(() => import('./modules/research/ChartWorkbench').then((m) => ({ default: m.ChartWorkbench })));
 const AlphaResearchPage = lazy(() => import('./modules/alpha/AlphaResearchPage').then((m) => ({ default: m.AlphaResearchPage })));
+const AnomalyPage = lazy(() => import('./modules/anomaly/AnomalyPage').then((m) => ({ default: m.AnomalyPage })));
 const PortfolioPage = lazy(() => import('./modules/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioPage })));
 const DataPage = lazy(() => import('./modules/data/DataPage').then((m) => ({ default: m.DataPage })));
 const AiPanel = lazy(() => import('./modules/ai/AiPanel').then((m) => ({ default: m.AiPanel })));
@@ -29,6 +34,7 @@ const NAV = [
   { id: 'market' as const, label: '市场', hint: '跨资产、结构资金、观察列表与标的详情' },
   { id: 'research' as const, label: '研究', hint: '多序列同图、长期历史、保存研究视图' },
   { id: 'alpha' as const, label: '选股', hint: '多因子选股、策略对比回测、个股深度研究与做T方法选择' },
+  { id: 'anomaly' as const, label: '异常', hint: '历史异常监测、指数与期货异常对比、规律与相关性' },
   { id: 'portfolio' as const, label: '组合', hint: '持仓、风险、操作参考、决策日志与复盘' },
   { id: 'data' as const, label: '数据', hint: '序列目录、走势卡片、来源健康、配置备份' },
 ];
@@ -129,11 +135,17 @@ export const App = memo(function App() {
   const readIds = useMessageStore((s) => s.readIds);
   const unreadMessages = messageItems.filter((item) => !readIds.includes(item.id)).length;
   const loadProfile = useProfileStore((s) => s.loadProfile);
+  const openEvidence = useEvidenceStore((s) => s.open);
 
   useEffect(() => {
     dbService.init().catch((err) => console.error('IndexedDB init failed:', err));
     void loadProfile();
-    return startHashSync();
+    const stopHashSync = startHashSync();
+    const stopPolling = startAlertPolling();
+    return () => {
+      stopPolling();
+      stopHashSync();
+    };
   }, [loadProfile]);
 
   useEffect(() => {
@@ -143,6 +155,7 @@ export const App = memo(function App() {
   return (
     <div className="flex min-h-screen flex-col bg-[#090b0f] font-['Inter','PingFang_SC','Microsoft_YaHei',sans-serif] text-[0.9375rem] text-[#b0b5c0]">
       <MessageCenter />
+      <GlobalAiContext />
       <header className="sticky top-0 z-50 border-b border-[#1a1d26] bg-[#0f1118]">
         <div className="flex min-h-[3.25rem] flex-wrap items-center gap-2 px-3 py-1.5">
           <button
@@ -186,6 +199,13 @@ export const App = memo(function App() {
               )}
             </button>
             <HealthChip />
+            <button
+              onClick={() => openEvidence({ id: 'evidence:search', label: '全局证据查询', source: '用户查询', note: '输入序列 ID 查看原始历史、来源与数据日期。' })}
+              title="任意数字的证据：来源、asOf、原始序列"
+              className="rounded border border-[#2a3040] bg-[#151823] px-2 py-1 text-[0.75rem] text-[#aeb4c2] hover:border-[#3a4254]"
+            >
+              证据
+            </button>
             <UiScaleControl />
             <button
               onClick={() => setAiOpen(true)}
@@ -212,6 +232,7 @@ export const App = memo(function App() {
           {route.page === 'market' && <MarketPage />}
           {route.page === 'research' && <ChartWorkbench />}
           {route.page === 'alpha' && <AlphaResearchPage />}
+          {route.page === 'anomaly' && <AnomalyPage />}
           {route.page === 'portfolio' && <PortfolioPage />}
           {route.page === 'data' && <DataPage />}
         </Suspense>
@@ -226,6 +247,7 @@ export const App = memo(function App() {
         <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />
       </Suspense>
       <MessageDrawer open={messageOpen} onClose={() => setMessageOpen(false)} />
+      <GlobalEvidenceDrawer />
     </div>
   );
 });

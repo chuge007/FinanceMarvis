@@ -17,7 +17,9 @@ export type WorkspaceKind =
   | 'decision'
   | 'research-view'
   | 'plan'
-  | 'review';
+  | 'review'
+  | 'nav'
+  | 'alert-event';
 
 export interface WorkspaceItem<T = unknown> {
   kind: WorkspaceKind;

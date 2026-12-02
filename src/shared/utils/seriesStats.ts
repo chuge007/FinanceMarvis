@@ -141,3 +141,81 @@ export function crossCorrelation(a: number[], b: number[], maxLag = 30, method: 
   }
   return out
 }
+
+// ── 历史异常监测：稳健统计底座（纯追加，不改动上方任何函数） ──────────────
+// 这里只做数学。判定阈值、事件生命周期、共振规则都在 core/analysis/anomalyScan.ts。
+
+/** 中位数；对极端值不敏感。空数组返回 null。 */
+export function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+/** 中位绝对偏差 MAD：稳健的量散度，配合中位数使用。 */
+export function mad(values: number[]): number | null {
+  const center = median(values);
+  if (center === null) return null;
+  return median(values.map((v) => Math.abs(v - center)));
+}
+
+/**
+ * 稳健 Z：用中位数与 MAD 代替均值与标准差。
+ * 1.4826 是正态一致性系数，使 MAD 在正态样本上与标准差可比。
+ * 样本不足或 MAD=0（序列几乎没有波动）时返回 null，不编造偏离。
+ */
+export function robustZScore(values: number[], current: number): number | null {
+  if (values.length < 8) return null;
+  const m = median(values);
+  const d = mad(values);
+  if (m === null || d === null || d === 0) return null;
+  return (current - m) / (1.4826 * d);
+}
+
+/**
+ * 分位反查：给定分位 p（0~1），返回序列中至少 p 比例的点不超过的阈值。
+ * 与 percentileOf（当前值排第几）方向相反，用于「求 P95 阈值」。
+ */
+export function quantile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const q = clamp(p, 0, 1);
+  const sorted = [...values].sort((a, b) => a - b);
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * 逐点稳健 Z：每个点只用「截至当天」的窗口，无未来函数。
+ * 与 rollingZScores 并列，供异常扫描器在极端值污染基线时对照使用。
+ */
+export function rollingRobustZ(values: number[], window = 60): (number | null)[] {
+  return values.map((_, i) => {
+    const from = Math.max(0, i - window + 1);
+    return robustZScore(values.slice(from, i + 1), values[i]);
+  });
+}
+
+/**
+ * 逐点历史分位（0~100）：同样只用截至当天的窗口，避免未来函数。
+ */
+export function rollingPercentiles(values: number[], window = 60): (number | null)[] {
+  return values.map((_, i) => {
+    const from = Math.max(0, i - window + 1);
+    return percentileOf(values.slice(from, i + 1), values[i]);
+  });
+}
+
+/**
+ * 变异系数（标准差 / |均值|）：用于比较不同量级标的的相对波动水平。
+ * 均值≈0 时返回 null，避免除零放大。
+ */
+export function coeffOfVariation(values: number[]): number | null {
+  const m = mean(values);
+  const sd = stdDev(values);
+  if (m === null || sd === null || Math.abs(m) < 1e-9) return null;
+  return sd / Math.abs(m);
+}

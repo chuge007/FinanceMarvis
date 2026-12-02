@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { StockCandle } from '../../services/api';
 import { OverlayChart } from '../../core/charts/OverlayChart';
 import { Button, Empty, Field, KeyValue, Panel, Pill, inputCls } from '../../shared/ui';
+import { QuickWatchButton } from '../../shared/components/QuickWatchButton';
 import type { Market } from '../../stores/useAppStore';
 import {
   fetchBars,
@@ -86,6 +87,16 @@ export function StockResearchTab({ market, symbol, onSymbolChange }: { market: M
     return [{ id: 'flow', label: '主力净流入累计（亿元）', values: cum, color: '#20c4d8' }];
   }, [flows]);
 
+  const obv = useMemo(() => {
+    if (market !== 'US' || bars.length < 2) return [];
+    let acc = 0;
+    return bars.map((b, i) => {
+      if (i > 0) acc += Math.sign(b.close - bars[i - 1].close) * b.volume;
+      return { date: b.time, value: acc / 1e6 };
+    });
+  }, [market, bars]);
+  const obv20 = obv.length >= 2 ? obv[obv.length - 1].value - obv[Math.max(0, obv.length - 21)].value : null;
+
   const bidVol = quote?.bids.reduce((s, b) => s + b.volume, 0) ?? 0;
   const askVol = quote?.asks.reduce((s, a) => s + a.volume, 0) ?? 0;
   const bookRatio = bidVol + askVol > 0 ? bidVol / (bidVol + askVol) : null;
@@ -113,6 +124,7 @@ export function StockResearchTab({ market, symbol, onSymbolChange }: { market: M
             <input className={inputCls} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') open(); }} placeholder={market === 'CN' ? '600519' : 'AAPL'} />
           </Field>
           <Button tone="primary" onClick={open} disabled={!input.trim()}>研究该标的</Button>
+          {active && <QuickWatchButton symbol={active} name={active} />}
           {QUICK[market].map((code) => (
             <Button key={code} tone="ghost" onClick={() => onSymbolChange(code)} title={`打开 ${code}`}>{code}</Button>
           ))}
@@ -188,7 +200,7 @@ export function StockResearchTab({ market, symbol, onSymbolChange }: { market: M
             </Panel>
 
             <div className="space-y-4">
-              <Panel title="资金流向" subtitle={market === 'CN' ? '东财主力净流入日线；累计曲线为真实净额求和' : '美股个股资金流未接入，保留入口并标缺'}>
+              <Panel title="资金流向" subtitle={market === 'CN' ? '东财主力净流入日线；累计曲线为真实净额求和' : '美股无逐笔主力资金，用真实成交量构造 OBV 量价代理（单位：百万股）'}>
                 {flows.length > 0 ? (
                   <>
                     <OverlayChart dates={flows.map((f) => f.date)} series={flowSeries} height="13rem" yLabel="亿元" emptyText="资金流未取到" />
@@ -196,6 +208,21 @@ export function StockResearchTab({ market, symbol, onSymbolChange }: { market: M
                       <KeyValue label="近 5 日主力净额" value={`${flow5 >= 0 ? '+' : ''}${flow5.toFixed(2)} 亿`} tone={flow5 >= 0 ? 'bad' : 'good'} />
                       <KeyValue label="最新净额" value={`${((flows[flows.length - 1].mainNet ?? 0) / 1e8).toFixed(2)} 亿`} />
                       <KeyValue label="样本天数" value={String(flows.length)} />
+                    </div>
+                  </>
+                ) : obv.length > 0 ? (
+                  <>
+                    <OverlayChart
+                      dates={obv.map((p) => p.date)}
+                      series={[{ id: 'obv', label: 'OBV 累计（百万股）', values: obv.map((p) => p.value), color: '#20c4d8' }]}
+                      height="13rem"
+                      yLabel="百万股"
+                      emptyText="成交量不足"
+                    />
+                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                      <KeyValue label="OBV 20 日变化" value={obv20 == null ? '—' : `${obv20 >= 0 ? '+' : ''}${obv20.toFixed(1)} 百万股`} tone={obv20 != null && obv20 > 0 ? 'warn' : 'neutral'} />
+                      <KeyValue label="样本天数" value={String(obv.length)} />
+                      <KeyValue label="口径" value="OBV 量价代理，不是逐笔主力" />
                     </div>
                   </>
                 ) : <Empty>未取到真实资金流数据。</Empty>}

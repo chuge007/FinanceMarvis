@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchTencentQuotes, type StockCandle } from '../../services/api';
 import { OverlayChart } from '../../core/charts/OverlayChart';
 import { Button, Empty, Field, Panel, Pill, inputCls } from '../../shared/ui';
+import { QuickWatchButton } from '../../shared/components/QuickWatchButton';
 import type { Market } from '../../stores/useAppStore';
 import {
   BACKTEST_STRATEGIES,
@@ -281,6 +282,7 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
                             {r.name}
                           </button>
                           <div className="font-mono text-[0.75rem] text-[#6b7180]">{r.symbol}</div>
+                          <QuickWatchButton symbol={r.symbol} name={r.name} />
                         </td>
                         <td className={`py-1.5 pr-2 text-right font-mono ${(r.score ?? 0) >= 0 ? 'text-[#ff7b80]' : 'text-[#3dd9a4]'}`}>{fmt(r.score, 2)}</td>
                         {FACTOR_KEYS.map((k) => (
