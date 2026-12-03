@@ -46,6 +46,7 @@ export type Confidence = 'high' | 'medium' | 'low' | 'unstructured';
 export type SourceMeta = {
   source: string;
   asOf: string | null;
+  fetchedAt?: string;
   caliber?: string;
   stale?: boolean;
   degraded?: boolean;

@@ -8,6 +8,15 @@
 import { create } from 'zustand';
 import { deleteWorkspace, listWorkspace, putWorkspace, workspaceStorageNote } from '../services/workspace';
 
+async function auditDecision(action: string, target: string): Promise<void> {
+  try {
+    const id = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await putWorkspace('audit', id, { id, action, target, detail: null, at: Date.now(), schemaVersion: 1 });
+  } catch {
+    /* 审计失败不阻断决策主流程 */
+  }
+}
+
 export type DecisionOutcome = 'correct' | 'judgment_error' | 'execution_error' | 'data_issue' | 'random';
 export type DecisionStatus = 'pending' | 'adopted' | 'ignored' | 'done';
 
@@ -113,16 +122,17 @@ export const useDecisionStore = create<DecisionState>((set, get) => ({
       kind: draft.kind ?? 'manual',
       ruleId: draft.ruleId,
       planId: draft.planId,
-      basis: draft.basis,
+      basis: draft.basis.map((b) => ({ ...b })),
       trigger: draft.trigger,
       invalidation: draft.invalidation,
       risk: draft.risk,
       impact: draft.impact,
-      snapshot: draft.basis,
+      snapshot: draft.basis.map((b) => ({ ...b })),
       status: draft.status ?? 'pending',
       reviewAt: draft.reviewAt ?? inDays(7),
     };
     await putWorkspace('decision', entry.id, entry);
+    void auditDecision('decision.add', entry.title);
     set({ entries: [entry, ...get().entries] });
     return entry;
   },
@@ -146,6 +156,7 @@ export const useDecisionStore = create<DecisionState>((set, get) => ({
 
   review: async (id, outcome, note) => {
     await get().update(id, { outcome, reviewNote: note, reviewedAt: today(), status: 'done' });
+    void auditDecision('decision.review', `${id} · ${outcome}`);
   },
 }));
 

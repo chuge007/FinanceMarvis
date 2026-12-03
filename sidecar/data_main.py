@@ -371,12 +371,21 @@ def call(method, params):
                 debt_ratio = to_num(balance.get('资产负债率'))
             roe = net_profit / equity * 100 if equity and net_profit is not None else None
             gross_margin = (revenue - cost) / revenue * 100 if revenue and cost is not None else None
-            pub_date = income.get('公告日期') or balance.get('公告日期') or cash.get('公告日期')
+            pub_raw = income.get('公告日期') or balance.get('公告日期') or cash.get('公告日期')
+            pub_text = str(pub_raw).strip() if pub_raw else ''
+            if len(pub_text) >= 10 and pub_text[4:5] in ('-', '/'):
+                pub_date = pub_text[:10].replace('/', '-')
+            elif len(pub_text) == 8 and pub_text.isdigit():
+                pub_date = '{0}-{1}-{2}'.format(pub_text[:4], pub_text[4:6], pub_text[6:8])
+            else:
+                pub_date = None
+            stat_date = '{0}-{1}-{2}'.format(report_date[:4], report_date[4:6], report_date[6:8]) if len(report_date) == 8 else report_date
             out.append({
                 'symbol': code,
                 'name': income.get('股票简称') or balance.get('股票简称') or code,
                 'market': 'CN',
-                'asOf': report_date,
+                'asOf': stat_date,
+                'statDate': stat_date,
                 'pubDate': pub_date,
                 'revenue': revenue,
                 'netProfit': net_profit,

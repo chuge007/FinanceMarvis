@@ -1,1 +1,0 @@
-"""The JODI provider."""

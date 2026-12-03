@@ -62,6 +62,35 @@ describe('portfolio NAV risk', () => {
     expect(out.unavailable.some((u) => u.includes('Sharpe'))).toBe(true);
   });
 
+  it('下行波动与年化波动同量纲，不再放大 100 倍', () => {
+    const nav = [
+      { date: '2026-01-01', value: 100 },
+      { date: '2026-01-02', value: 90 },
+      { date: '2026-01-03', value: 80 },
+      { date: '2026-01-06', value: 85 },
+    ];
+    const out = computeNavRisk(nav);
+    expect(out.downsideVolPct).not.toBeNull();
+    expect(out.downsideVolPct!).toBeLessThan(100);
+    expect(out.downsideVolPct!).toBeGreaterThan(0);
+    expect(out.annVolPct).not.toBeNull();
+    expect(out.downsideVolPct!).toBeLessThan(out.annVolPct! * 3);
+  });
+
+  it('样本足够时用历史法给出 VaR/CVaR，样本不足时明确不计算', () => {
+    let value = 100;
+    const nav = Array.from({ length: 121 }, (_, i) => {
+      if (i > 0) value = i % 10 === 0 ? value * 0.9 : value * 1.001;
+      return { date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), value };
+    });
+    const out = computeNavRisk(nav);
+    expect(out.var95Pct).toBeCloseTo(10, 0);
+    expect(out.cvar95Pct!).toBeGreaterThanOrEqual(out.var95Pct!);
+    const short = computeNavRisk(nav.slice(0, 30));
+    expect(short.var95Pct).toBeNull();
+    expect(short.unavailable.some((u) => u.includes('VaR'))).toBe(true);
+  });
+
   it('样本不足时回撤/波动不编造', () => {
     const out = computeNavRisk([{ date: '2026-01-01', value: 100 }]);
     expect(out.totalReturnPct).toBeNull();

@@ -7,8 +7,10 @@
  */
 import { envelope, sendJson } from '../http/respond.mjs'
 
+// 只保留服务端序列仓库里真实注册且已落库的 id。
+// fred:DTWEXBGS 不存在；cftc:cot-net 不存在，COT 走 positioning:cot 快照。
 const OVERVIEW_SERIES = [
-  'fred:DGS10', 'fred:DFII10', 'fred:BAMLH0A0HYM2', 'fred:DTWEXBGS',
+  'fred:DGS10', 'fred:DFII10', 'fred:BAMLH0A0HYM2',
   'cn:sector-flow', 'cn:breadth',
 ]
 
@@ -34,12 +36,15 @@ export function registerMarketOverviewRoutes(router, { db, adapters }) {
       }
     }
 
+    // COT 是快照（非数值序列），取已落库的 positioning:cot；无快照即标缺。
+    const cotHit = db.getSnapshot?.('positioning:cot') ?? null
+    const cotPayload = cotHit?.payload ?? null
+    const cotMarkets = cotPayload?.markets ?? {}
+    const positioningAvailable = Boolean(cotPayload?.available && Object.keys(cotMarkets).length > 0)
+    if (!positioningAvailable) missing.push('positioning:cot')
+
     // 期权 P/C 由前端 usePositioningStore 直接从 CBOE 拉取（仅当日值），
     // 不走本地序列仓库，因此服务端不在这里返回，避免制造带历史语义的假快照。
-    const cotPoints = db.getRange('cftc:cot-net', null, null)
-    const positioningAvailable = cotPoints.length > 0
-    if (!positioningAvailable) missing.push('cftc:cot-net')
-
     sendJson(
       res,
       200,
@@ -48,17 +53,28 @@ export function registerMarketOverviewRoutes(router, { db, adapters }) {
           environment: series['fred:DGS10'] ?? null,
           realRate: series['fred:DFII10'] ?? null,
           credit: series['fred:BAMLH0A0HYM2'] ?? null,
-          dollar: series['fred:DTWEXBGS'] ?? null,
+          // 当前序列目录无美元指数：CFTC COT 的美元持仓不能等价为美元指数，故不适用。
+          dollar: null,
           flow: series['cn:sector-flow'] ?? null,
           breadth: series['cn:breadth'] ?? null,
-          positioning: { cotAvailable: positioningAvailable, note: 'CBOE P/C 由前端直取，仅当日值' },
+          positioning: {
+            available: positioningAvailable,
+            markets: positioningAvailable ? cotMarkets : null,
+            asOf: positioningAvailable
+              ? (cotMarkets.spx?.date ?? cotMarkets.dxy?.date ?? null)
+              : null,
+            note: positioningAvailable
+              ? 'CFTC COT 非商业净持仓快照（需代理与 App Token）；CBOE P/C 由前端直取，仅当日值'
+              : (cotPayload?.reason ?? 'CFTC COT 快照不可得，需检查代理与 CFTC_APP_TOKEN'),
+          },
           mine: null,
         },
         {
           source: 'compute:market-overview',
           asOf: new Date().toISOString().slice(0, 10),
           ...(missing.length ? { missing } : {}),
-          note: '我方仓位由前端手动台账合并；CBOE P/C 仅当日值，不做历史分位',
+          notApplicable: ['dollar'],
+          note: '美元指数在当前序列目录无对应 id，不再请求 fred:DTWEXBGS；我方仓位由前端手动台账合并',
         },
       ),
     )

@@ -6,6 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { apiGet, apiPost } from './client';
+import { fetchStockCandles, type StockCandle } from '../../services/api';
 import { STALE } from './queryClient';
 import type {
   FactorResponse,
@@ -145,7 +146,14 @@ export async function listFindings(token: string) {
 export function useFutuStatus() {
   return useQuery({
     queryKey: ['futu-status'],
-    queryFn: () => apiGet<{ available: boolean; importError: string; hint: string; realTradingEnabled: boolean }>('/futu/status'),
+    queryFn: () => apiGet<{
+      available: boolean;
+      importError?: string;
+      lastError?: string;
+      subscriptions?: number | null;
+      readOnly?: boolean;
+      hint?: string;
+    }>('/futu/status'),
     staleTime: 60_000,
     select: (env) => ({ ...env.data, meta: env.meta }),
   });
@@ -214,6 +222,38 @@ export function useOptionChain(symbol: string, expiries = 2, enabled = true) {
     staleTime: 60_000,
     gcTime: 5 * 60_000,
     select: (env) => ({ chain: env.data, meta: env.meta as SourceMeta }),
+  });
+}
+
+/**
+ * 一组持仓标的的日线（含成交量）。裸 symbol → 上游符号由 fetchStockCandles 处理；
+ * 取不到的标的逐只列入 missing，不补零、不用指数代理。
+ */
+export function useHoldingBars(
+  holdings: Array<{ symbol: string; market: 'CN' | 'US' }>,
+  range = '1y',
+) {
+  const key = holdings.map((h) => `${h.market}:${h.symbol}`).sort().join('|');
+  return useQuery({
+    queryKey: ['holding-bars', key, range],
+    queryFn: async () => {
+      const bars = new Map<string, StockCandle[]>();
+      const missing: string[] = [];
+      await Promise.all(holdings.map(async (h) => {
+        const symbol = h.symbol.trim().toUpperCase();
+        try {
+          const rows = await fetchStockCandles(symbol, h.market, range, '1d');
+          if (rows.length) bars.set(symbol, rows);
+          else missing.push(symbol);
+        } catch {
+          missing.push(symbol);
+        }
+      }));
+      return { bars, missing };
+    },
+    enabled: holdings.length > 0,
+    staleTime: STALE.daily,
+    retry: 0,
   });
 }
 

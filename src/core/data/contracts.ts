@@ -52,6 +52,8 @@ export interface SourceMeta {
   source: string;
   /** 数据自身的日期 / 时间戳（ISO），不是响应时间。 */
   asOf: string | null;
+  /** 响应生成时刻（ISO）；用于区分「数据日期旧」与「前端缓存旧」。 */
+  fetchedAt?: string;
   /** 口径：qfq/hfq/bfq、现货/期货、持仓/成交额、报告期等。 */
   caliber?: string;
   /** 是否超过该频率的合理新鲜度。 */

@@ -31,8 +31,18 @@ export interface PositionMetrics {
 }
 
 export interface SummaryInput {
-  positions: Array<PositionValuationInput & { id: string; marketValue?: number; dayPnL?: number | null }>;
+  positions: Array<PositionValuationInput & {
+    id: string;
+    marketValue?: number;
+    dayPnL?: number | null;
+    /** 计价币种，缺省按 baseCurrency 处理。 */
+    currency?: string;
+    /** 该持仓换算到 baseCurrency 的汇率；缺则不参与换算并标记不可比。 */
+    fxToBase?: number | null;
+  }>;
   cash: number;
+  /** 组合记账本位币，缺省 CNY（保持旧调用行为）。 */
+  baseCurrency?: string;
 }
 
 export interface PortfolioSummaryMetrics {
@@ -48,6 +58,11 @@ export interface PortfolioSummaryMetrics {
   dayPnLUnavailable: boolean;
   dayPnLUnavailableReason: string | null;
   previousValue: number | null;
+  /** 是否发生了跨币种相加；为 true 时合计数值不可直接用于决策。 */
+  mixedCurrencyUnconverted: boolean;
+  /** 未取得汇率、无法换算到本位币的币种列表。 */
+  fxMissingCurrencies: string[];
+  baseCurrency: string;
 }
 
 export function positionMetrics(input: PositionValuationInput): PositionMetrics {
@@ -87,9 +102,24 @@ export function positionMetrics(input: PositionValuationInput): PositionMetrics 
 }
 
 export function summarizePortfolio(input: SummaryInput): PortfolioSummaryMetrics {
+  const baseCurrency = input.baseCurrency ?? 'CNY';
   const metrics = input.positions.map((p) => ({ ...p, metrics: positionMetrics(p) }));
-  const totalValue = metrics.reduce((s, p) => s + p.metrics.marketValue, 0);
-  const totalCost = metrics.reduce((s, p) => s + p.metrics.costBasis, 0);
+  const currencies = [...new Set(metrics.map((p) => p.currency ?? baseCurrency))];
+  const fxMissing = currencies.filter((c) => {
+    if (c === baseCurrency) return false;
+    const p = metrics.find((x) => (x.currency ?? baseCurrency) === c);
+    const rate = p?.fxToBase;
+    return rate == null || !Number.isFinite(rate) || rate <= 0;
+  });
+  const mixedCurrencyUnconverted = currencies.length > 1 && fxMissing.length > 0;
+  const fxOf = (p: (typeof metrics)[number]) => {
+    const c = p.currency ?? baseCurrency;
+    if (c === baseCurrency) return 1;
+    const rate = p.fxToBase;
+    return rate != null && Number.isFinite(rate) && rate > 0 ? rate : 1;
+  };
+  const totalValue = metrics.reduce((s, p) => s + p.metrics.marketValue * fxOf(p), 0);
+  const totalCost = metrics.reduce((s, p) => s + p.metrics.costBasis * fxOf(p), 0);
   const totalPnL = totalValue - totalCost;
   const withDay = metrics.filter((p) => p.quantity > 0);
   const missingDay = withDay.filter((p) => p.metrics.dayPnL == null);
@@ -116,6 +146,9 @@ export function summarizePortfolio(input: SummaryInput): PortfolioSummaryMetrics
         ? '没有持仓'
         : null,
     previousValue,
+    mixedCurrencyUnconverted,
+    fxMissingCurrencies: fxMissing,
+    baseCurrency,
   };
 }
 

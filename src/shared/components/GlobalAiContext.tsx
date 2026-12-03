@@ -38,7 +38,7 @@ export function GlobalAiContext() {
     const events = (snap.data?.snapshots?.['global:calendar'] as { events?: CalRow[]; asOf?: string } | undefined)?.events ?? [];
     const soon = events.filter((e) => e.importance >= 2 && e.publicDate >= new Date().toISOString().slice(0, 10)).slice(0, 3);
     if (soon.length) {
-      lines.push(`未来重要事件：${soon.map((e) => `${e.publicDate} ${e.title}`).join('；')}（来源 global:calendar）`);
+      lines.push(`未来重要事件：${soon.map((e) => `${e.publicDate} ${e.title}`).join('；')}（来源 global:calendar；仅日期、预约时点，发布时刻与时区未提供）`);
       ids.push('global:calendar');
     }
     const options = snap.data?.snapshots?.['us:options-sentiment'] as { available?: boolean; asOf?: string; categories?: Record<string, unknown> } | undefined;

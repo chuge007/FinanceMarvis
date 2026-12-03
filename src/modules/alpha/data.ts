@@ -9,6 +9,7 @@
  */
 import { apiGet } from '../../core/data/client';
 import { fetchStockCandles, fetchStockQuote, fetchTencentQuotes, type StockCandle } from '../../services/api';
+import { SYMBOL_INDUSTRY } from '../../services/strategy';
 
 export type FactorKey = 'value' | 'growth' | 'momentum' | 'quality' | 'lowVol';
 export type Market = 'CN' | 'US';
@@ -41,6 +42,9 @@ export interface UniverseRow {
   code: string | null;
   market: string;
   asOf: string | null;
+  /** PIT：报告期与首次可知的披露日；非 PIT 时为 null。 */
+  statDate: string | null;
+  pubDate: string | null;
   source: string | null;
   revenue: number | null;
   netProfit: number | null;
@@ -58,6 +62,8 @@ export interface UniverseRow {
   suspended: boolean | null;
   adv: number | null;
   listedDays: number | null;
+  /** 可选行业标签；当前只有少量手工静态映射，缺失一律 null。 */
+  industry?: string | null;
   coverage: { available: number; required: number; missing: string[] };
 }
 
@@ -70,6 +76,7 @@ export interface UniverseResult {
   universeSource: string | null;
   reportDate: string | null;
   asOf: string | null;
+  pitAsOf: string | null;
   reason: string | null;
   missing: string[];
   requirements: string[];
@@ -109,7 +116,8 @@ export interface BacktestMetrics {
   sharpe: number | null;
   sortino: number | null;
   calmar: number | null;
-  winRate: number | null;
+  /** 正收益日占比；不是盈利交易占比，避免与交易胜率混淆。 */
+  positiveDayRatio: number | null;
 }
 
 export interface BacktestResult {
@@ -144,6 +152,28 @@ function stdev(xs: number[]): number {
   return Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1));
 }
 
+/** 行业内 z-score：只在同标签且样本 ≥3 的组内标准化；无标签保持 null，不补 0。 */
+export function groupedCrossSectionZ(
+  values: Array<number | null>,
+  groups: Array<string | null>,
+  direction: 1 | -1 = 1,
+): Array<number | null> {
+  const buckets = new Map<string, number[]>();
+  groups.forEach((g, i) => {
+    const key = typeof g === 'string' ? g.trim() : '';
+    if (!key) return;
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(i);
+    buckets.set(key, bucket);
+  });
+  const out: Array<number | null> = values.map(() => null);
+  for (const indices of buckets.values()) {
+    const z = crossSectionZ(indices.map((i) => values[i]), direction);
+    indices.forEach((idx, k) => { out[idx] = z[k]; });
+  }
+  return out;
+}
+
 /** 横截面 z-score：先做 2.5σ 缩尾；方向 -1 表示数值越小越好。 */
 export function crossSectionZ(values: Array<number | null>, direction: 1 | -1 = 1): Array<number | null> {
   const valid = values.filter((v): v is number => v != null && Number.isFinite(v));
@@ -174,7 +204,7 @@ function maxDrawdownOf(equity: number[]): number {
 
 function metricsFromEquity(equity: number[], dates: string[]): BacktestMetrics {
   if (equity.length < 2) {
-    return { totalReturn: null, annualizedReturn: null, annualizedVol: null, maxDrawdown: null, sharpe: null, sortino: null, calmar: null, winRate: null };
+    return { totalReturn: null, annualizedReturn: null, annualizedVol: null, maxDrawdown: null, sharpe: null, sortino: null, calmar: null, positiveDayRatio: null };
   }
   const rets: number[] = [];
   for (let i = 1; i < equity.length; i++) {
@@ -195,14 +225,16 @@ function metricsFromEquity(equity: number[], dates: string[]): BacktestMetrics {
     sharpe: vol > 0 ? annual / vol : null,
     sortino: downVol > 0 ? annual / downVol : null,
     calmar: mdd < 0 ? annual / (Math.abs(mdd) / 100) : null,
-    winRate: rets.length ? (rets.filter((r) => r > 0).length / rets.length) * 100 : null,
+    positiveDayRatio: rets.length ? (rets.filter((r) => r > 0).length / rets.length) * 100 : null,
   };
 }
 
 // ─────────────────────────── 真实数据 ───────────────────────────
 
-export async function fetchUniverse(scope: 'hs300' | 'all', market: Market, limit = 200, symbol?: string): Promise<UniverseResult> {
-  const env = await apiGet<UniverseResult>('/strategy/factor-universe', { scope, market, limit, symbol }, 60_000);
+export async function fetchUniverse(scope: 'hs300' | 'all', market: Market, limit = 200, symbol?: string, asOf?: string): Promise<UniverseResult> {
+  const env = await apiGet<UniverseResult>('/strategy/factor-universe', {
+    scope, market, limit, symbol, ...(asOf ? { asOf } : {}),
+  }, 60_000);
   return env.data;
 }
 
@@ -392,13 +424,19 @@ export function priceMetrics(symbol: string, bars: StockCandle[]): PriceMetrics 
 }
 
 /** 按用户权重打分；缺失因子不记 0，权重只在可用因子间重新归一。 */
-export function scoreUniverse(rows: UniverseRow[], weights: WeightMap, prices: Map<string, PriceMetrics>): ScoredRow[] {
+export function scoreUniverse(
+  rows: UniverseRow[],
+  weights: WeightMap,
+  prices: Map<string, PriceMetrics>,
+  opts: { industryNeutral?: boolean } = {},
+): ScoredRow[] {
   const enriched = rows.map((row) => {
     const p = prices.get(row.symbol) ?? null;
+    const industry = row.industry ?? SYMBOL_INDUSTRY[row.symbol] ?? null;
     const cashQuality = row.operatingCashFlow != null && row.netProfit != null && row.netProfit > 0
       ? row.operatingCashFlow / row.netProfit
       : null;
-    return { row, p, cashQuality };
+    return { row: { ...row, industry }, p, cashQuality };
   });
   const picks = (key: FactorKey): Array<number | null> => enriched.map(({ row, p, cashQuality }) => {
     switch (key) {
@@ -430,7 +468,12 @@ export function scoreUniverse(rows: UniverseRow[], weights: WeightMap, prices: M
     }
   });
   const zMaps = {} as Record<FactorKey, Array<number | null>>;
-  for (const key of FACTOR_KEYS) zMaps[key] = crossSectionZ(picks(key), 1);
+  const groups = enriched.map(({ row }) => row.industry ?? null);
+  for (const key of FACTOR_KEYS) {
+    zMaps[key] = opts.industryNeutral
+      ? groupedCrossSectionZ(picks(key), groups, 1)
+      : crossSectionZ(picks(key), 1);
+  }
 
   return enriched.map(({ row, p }, i) => {
     const groupZ: Partial<Record<FactorKey, number | null>> = {};
@@ -482,7 +525,7 @@ export function portfolioWeights(
 
 // ─────────────────────────── 回测（仅价格派生，无前视） ───────────────────────────
 
-type StrategyId = 'momentum' | 'lowvol' | 'blend' | 'equal' | 'trend';
+export type StrategyId = 'momentum' | 'lowvol' | 'blend' | 'equal' | 'trend';
 
 export const BACKTEST_STRATEGIES: Array<{ id: StrategyId; label: string; note: string }> = [
   { id: 'blend', label: '动量+低波（按权重）', note: '只使用真实日线派生因子，每个调仓日只用当时可得数据' },
@@ -528,7 +571,7 @@ export function runBacktest(
 ): BacktestResult {
   const symbols = [...barsBySymbol.keys()].filter((s) => (barsBySymbol.get(s)?.length ?? 0) > 120);
   const missing = [...barsBySymbol.entries()].filter(([, bars]) => bars.length <= 120).map(([s]) => s);
-  const note = '价格派生因子在每个调仓日只用此前真实日线；财务因子只有最新报告期，未纳入历史回测（避免前视偏差）。';
+  const note = '严格 t 日收盘出信号、t+1 日起持有：当日收益用上一日已持有的仓位计算，调仓在收盘后生效；财务因子只有最新报告期，未纳入历史回测（避免前视偏差）。基准为同批标的等权买入持有，已扣除一次单边成本。';
   const empty: BacktestResult = {
     dates: [], equity: [], benchmark: [], metrics: metricsFromEquity([], []), benchmarkMetrics: metricsFromEquity([], []),
     rebalances: 0, avgTurnover: null, holdings: [], asOf: null, note, missing,
@@ -564,7 +607,31 @@ export function runBacktest(
   let benchHold = benchWeights;
 
   for (let i = 0; i < dates.length; i++) {
-    if (i > start && (i - start) % step === 0) {
+    // 当日收益只能用上一日收盘后已确定的持仓；本日收盘后才计算下一日持仓。
+    if (i > 0) {
+      let dayRet = 0;
+      for (const [s, w] of holdings) {
+        const pm = priceMap.get(s)!;
+        const prev = pm.get(i - 1);
+        const cur = pm.get(i);
+        if (prev && cur && prev > 0) dayRet += w * (cur / prev - 1);
+      }
+      equity *= 1 + dayRet;
+      let bRet = 0;
+      for (const [s, w] of benchHold) {
+        const pm = priceMap.get(s)!;
+        const prev = pm.get(i - 1);
+        const cur = pm.get(i);
+        if (prev && cur && prev > 0) bRet += w * (cur / prev - 1);
+      }
+      bench *= 1 + bRet;
+    } else {
+      // 基准为一次性等权买入持有，按单次单边成本扣除，与策略口径一致。
+      bench *= Math.max(0, 1 - costRate);
+    }
+
+    // 收盘后按截至本日的真实数据计算下一日持仓（t 日信号，t+1 日起持有）。
+    if (i > start && (i - start) % step === 0 && !(opts.strategy === 'equal' && holdings.size > 0)) {
       let next = new Map<string, number>();
       if (opts.strategy === 'equal') {
         next = new Map(symbols.slice(0, topN).map((s) => [s, 1 / topN]));
@@ -626,24 +693,6 @@ export function runBacktest(
       rebalances += 1;
     }
 
-    if (i > 0) {
-      let dayRet = 0;
-      for (const [s, w] of holdings) {
-        const pm = priceMap.get(s)!;
-        const prev = pm.get(i - 1);
-        const cur = pm.get(i);
-        if (prev && cur && prev > 0) dayRet += w * (cur / prev - 1);
-      }
-      equity *= 1 + dayRet;
-      let bRet = 0;
-      for (const [s, w] of benchHold) {
-        const pm = priceMap.get(s)!;
-        const prev = pm.get(i - 1);
-        const cur = pm.get(i);
-        if (prev && cur && prev > 0) bRet += w * (cur / prev - 1);
-      }
-      bench *= 1 + bRet;
-    }
     equityCurve.push(equity);
     benchCurve.push(bench);
   }
@@ -660,6 +709,129 @@ export function runBacktest(
     asOf: dates[dates.length - 1] ?? null,
     note,
     missing,
+  };
+}
+
+export interface WalkForwardResult {
+  folds: number;
+  trainRatio: number;
+  warmupBars: number;
+  splitDates: Array<{ fold: number; train: [string, string]; test: [string, string] }>;
+  oosDates: string[];
+  oosEquity: number[];
+  oosMetrics: BacktestMetrics;
+  perFold: Array<{
+    fold: number;
+    chosen: { strategy: StrategyId; rebalanceDays: number };
+    trainDays: number;
+    testDays: number;
+    trainSharpe: number | null;
+    testReturn: number | null;
+    testSharpe: number | null;
+  }>;
+  /** 参数只在训练段选、验证段冻结；但选池仍非 PIT，因此不是全流程真样本外。 */
+  parameterSelectionOos: boolean;
+  isTrueOutOfSample: boolean;
+  limitations: string[];
+}
+
+/**
+ * 参数选择层面的 walk-forward：每折先用训练段挑策略/调仓周期，再冻结参数跑验证段。
+ * 验证段收益按日收益跨折拼接，不能直接拼净值；数据不足时写「无结论」而不是 0。
+ */
+export function runWalkForward(
+  barsBySymbol: Map<string, StockCandle[]>,
+  opts: Omit<Parameters<typeof runBacktest>[1], 'strategy' | 'rebalanceDays'>,
+  config: { folds: number; trainRatio: number },
+): WalkForwardResult {
+  const folds = Math.max(2, Math.min(4, Math.floor(config.folds) || 3));
+  const trainRatio = Math.max(0.5, Math.min(0.8, Number(config.trainRatio) || 0.7));
+  const warmup = 120;
+  const allDates = [...new Set([...barsBySymbol.values()].flatMap((bars) => bars.map((b) => String(b.time).slice(0, 10))))].sort();
+  const base: WalkForwardResult = {
+    folds, trainRatio, warmupBars: warmup, splitDates: [], oosDates: [], oosEquity: [],
+    oosMetrics: metricsFromEquity([], []), perFold: [], parameterSelectionOos: true,
+    isTrueOutOfSample: false,
+    limitations: ['股票池为当前截面、财务非 PIT；故仅为参数选择层面的样本外，不是全流程真样本外。'],
+  };
+  if (allDates.length < warmup + 60) {
+    return { ...base, limitations: [...base.limitations, '共同交易日不足，未生成 walk-forward 结论。'] };
+  }
+
+  const candidates: Array<{ strategy: StrategyId; rebalanceDays: number }> = [];
+  for (const s of BACKTEST_STRATEGIES) for (const d of [10, 20, 40]) candidates.push({ strategy: s.id, rebalanceDays: d });
+  const usable = allDates.length - warmup;
+  const foldLen = Math.floor(usable / folds);
+  const sliceBars = (fromIdx: number, toIdx: number) => {
+    const start = Math.max(0, fromIdx - warmup - 5);
+    const set = new Set(allDates.slice(start, toIdx));
+    return new Map([...barsBySymbol].map(([s, bars]) => [s, bars.filter((b) => set.has(String(b.time).slice(0, 10)))]));
+  };
+
+  const oosReturns: Array<{ date: string; ret: number }> = [];
+  for (let k = 0; k < folds; k += 1) {
+    const from = warmup + k * foldLen;
+    const to = k === folds - 1 ? allDates.length : from + foldLen;
+    const split = from + Math.floor((to - from) * trainRatio);
+    if (to - split < 20 || split - from < 20) {
+      base.limitations.push(`第 ${k + 1} 折训练/验证段不足 20 日，未生成结论。`);
+      continue;
+    }
+    const trainBars = sliceBars(from, split);
+    const trainRuns = candidates.map((c) => ({
+      chosen: c,
+      run: runBacktest(trainBars, { ...opts, strategy: c.strategy, rebalanceDays: c.rebalanceDays }),
+    }));
+    const trainable = trainRuns.filter((x) => x.run.dates.length >= 20);
+    if (!trainable.length) {
+      base.limitations.push(`第 ${k + 1} 折训练段没有足够回测样本，未生成结论。`);
+      continue;
+    }
+    trainable.sort((a, b) => (b.run.metrics.sharpe ?? -Infinity) - (a.run.metrics.sharpe ?? -Infinity));
+    const best = trainable[0];
+    const testRun = runBacktest(sliceBars(split, to), {
+      ...opts, strategy: best.chosen.strategy, rebalanceDays: best.chosen.rebalanceDays,
+    });
+    const testSet = new Set(allDates.slice(split, to));
+    const keep = testRun.dates.map((d, i) => (testSet.has(d) ? i : -1)).filter((i) => i >= 0);
+    const use = keep.length && keep[0] > 0 ? [keep[0] - 1, ...keep] : keep;
+    const localReturns: number[] = [];
+    for (let j = 1; j < use.length; j += 1) {
+      const prev = testRun.equity[use[j - 1]];
+      const cur = testRun.equity[use[j]];
+      if (prev > 0 && Number.isFinite(cur)) localReturns.push(cur / prev - 1);
+    }
+    for (let j = 0; j < localReturns.length; j += 1) {
+      oosReturns.push({ date: testRun.dates[use[j + 1]], ret: localReturns[j] });
+    }
+    base.splitDates.push({ fold: k + 1, train: [allDates[from], allDates[split - 1]], test: [allDates[split], allDates[to - 1]] });
+    base.perFold.push({
+      fold: k + 1,
+      chosen: best.chosen,
+      trainDays: split - from,
+      testDays: to - split,
+      trainSharpe: best.run.metrics.sharpe,
+      testReturn: localReturns.length ? (localReturns.reduce((a, r) => a * (1 + r), 1) - 1) * 100 : null,
+      testSharpe: (() => {
+        const sd = stdev(localReturns);
+        return localReturns.length >= 2 && sd > 0 ? (mean(localReturns) / sd) * Math.sqrt(252) : null;
+      })(),
+    });
+  }
+
+  if (!oosReturns.length) return { ...base, limitations: [...base.limitations, '所有折均无有效验证段，结果不可用。'] };
+  let equity = 100;
+  const oosEquity = [100];
+  for (const r of oosReturns) {
+    equity *= 1 + r.ret;
+    oosEquity.push(equity);
+  }
+  const oosDates = [oosReturns[0].date, ...oosReturns.map((r) => r.date)];
+  return {
+    ...base,
+    oosDates,
+    oosEquity,
+    oosMetrics: metricsFromEquity(oosEquity, oosDates),
   };
 }
 

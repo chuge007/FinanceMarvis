@@ -9,8 +9,8 @@ describe('quoteFromSeries', () => {
       'TEST',
       'CN',
       [
-        { date: '2026-11-27', value: 100 },
-        { date: '2026-11-28', value: 102 },
+        { date: '2026-11-30', value: 100 },
+        { date: '2026-12-01', value: 102 },
       ],
       'fixture',
       NOW,
@@ -52,18 +52,31 @@ describe('quoteFromSeries', () => {
 
 describe('quoteFromSnapshot', () => {
   it('解析腾讯 14 位时间并保留上一收盘', () => {
+    const asOf = '2026-12-01 10:32:45';
+    const snapNow = Date.parse('2026-12-01T10:32:45') + 60_000;
     const q = quoteFromSnapshot(
       'cn:index:sh000300',
       'CN',
       { symbol: 'sh000300', price: 4087.31, prevClose: 4114.32, changePct: -0.66, asOf: '20261201103245' },
       'tencent-quote',
-      NOW,
+      snapNow,
     );
     expect(q.price).toBe(4087.31);
     expect(q.previousClose).toBe(4114.32);
-    expect(q.asOf).toBe('2026-12-01 10:32:45');
+    expect(q.asOf).toBe(asOf);
     expect(q.stale).toBe(false);
     expect(q.missing).toEqual([]);
+  });
+
+  it('快照超过 3 分钟即标记陈旧，不用于盘中决策', () => {
+    const q = quoteFromSnapshot(
+      'cn:index:sh000300',
+      'CN',
+      { symbol: 'sh000300', price: 4087.31, prevClose: 4114.32, asOf: '20261201100000' },
+      'tencent-quote',
+      Date.parse('2026-12-01T10:10:00'),
+    );
+    expect(q.stale).toBe(true);
   });
 
   it('快照缺上一收盘时不计算当日盈亏', () => {

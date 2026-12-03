@@ -39,6 +39,7 @@ export function EventBattlePanel({
       kind: 'plan',
       basis: [
         { label: '事件日期', value: card.date, asOf: asOf ?? card.date, source: 'global:calendar' },
+        { label: '时间口径', value: '仅日期（预约时点）；发布时刻与时区未提供', source: 'global:calendar' },
         { label: '预期', value: card.forecast ?? '—', source: 'global:calendar' },
         { label: '前值', value: card.previous ?? '—', source: 'global:calendar' },
         { label: '为何重要', value: card.why, source: 'compute:event-cards' },
@@ -66,6 +67,7 @@ export function EventBattlePanel({
               <span className="text-[0.8125rem] text-[#d8dce6]">{card.title}</span>
               <Pill tone={card.importance >= 3 ? 'bad' : 'warn'}>重要性 {card.importance}</Pill>
             </div>
+            <p className="mt-1 text-[0.75rem] leading-relaxed text-[#6b7180]">时间口径：仅日期、预约时点；发布时刻与时区未提供。</p>
             <p className="mt-1 text-[0.75rem] leading-relaxed text-[#8b91a1]">{card.why}</p>
             {card.affected.length > 0 && (
               <p className="mt-1 text-[0.75rem] leading-relaxed text-[#aeb4c2]">影响对象：{card.affected.join('、')}</p>

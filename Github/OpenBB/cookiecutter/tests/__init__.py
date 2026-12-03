@@ -1,1 +1,0 @@
-"""openbb-cookiecutter tests."""

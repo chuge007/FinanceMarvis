@@ -1,1 +1,0 @@
-"""EIA Natural Gas models."""

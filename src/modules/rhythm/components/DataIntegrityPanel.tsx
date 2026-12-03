@@ -5,32 +5,32 @@ import { SourceBadge } from '../../../shared/components/SourceBadge';
 const GROUPS = [
   {
     kind: 'real' as const,
-    title: '来自真实上游接口',
+    title: '真实上游（服务端直取）',
     items: [
-      'ConvexTrade 宏观序列：VIX、10Y 美债、期限利差、HY/IG 信用利差、CPI、失业率、美元指数、联邦基金利率等',
-      'alternative.me 恐惧贪婪指数（主值与历史序列）',
-      '东方财富：A 股板块资金流、涨跌家数、成交额、快讯、日 K',
-      '腾讯：A 股指数日 K、交易时段五档盘口；Yahoo：美股行情与 K 线（可能限流）',
+      'FRED / 美国财政部 / NY Fed：利率、实际利率、信用利差、VIX、失业率、流动性序列；缺值跳过，不插值',
+      'alternative.me 恐惧贪婪主值与历史日值；CBOE / Yahoo 期权 P/C、VVIX、SKEW 报价',
+      '腾讯：A 股指数日 K 与盘口；AkShare / baostock / efinance：A 股K线、两融、龙虎榜、行业资金流（需 Python 侧车）',
+      'SEC EDGAR / edgartools：公告与持仓文件；World Bank / BIS / CFTC（需 Token）/ yfinance / ccxt：按可用性标注',
     ],
   },
   {
     kind: 'model' as const,
-    title: '前端模型估算（不是原始数据）',
+    title: '模型 / 规则计算（不是原始数据）',
     items: [
-      'VVIX / SKEW / MOVE（仅 VIX 为真实）、恐惧贪婪指数的 7 个子因子',
-      '美股资金流全景与日内曲线、30 日资金流时序（仅最后一日用真实值锚定）',
-      'A 股情绪合成分、多空力量百分比、桑基图连线金额',
-      '候选池评分、策略信号分、选股「上涨希望」等规则加权结果',
+      '候选池评分、策略信号分、共振/多空读数、选股「上涨希望」等规则加权结果',
+      '波动率期限结构分位与 z-score、资金流派生指标：只用真实序列计算，缺输入则整体标缺',
+      '本地回测与绩效：使用落库的真实 K 线，数据不足时直接报缺，不补模拟 K 线',
+      '前端展示的中文解读文字：由阈值规则生成，不代表机构观点',
     ],
   },
   {
     kind: 'demo' as const,
-    title: '演示 / 静态常量（不可用于决策）',
+    title: '不可用 / 已下线（不得作为依据）',
     items: [
-      'NAAIM、McClellan、Put/Call、暗池、Gamma 敞口、算法情绪表等面板的固定数字',
-      '机构目标位与观点、美股快讯快照、算法对比评估表',
-      '逐笔大单、闭市时的盘口；回测在真实 K 线不足时会改用模拟 K 线',
-      '执行规则等静态说明文本、候选池的题材与叙事描述',
+      'ConvexTrade 公开 API 已 404 下线：原宏观/情绪兜底快照及 mock 已删除，不再回退',
+      '东方财富 push2 指数与个股宽度在当前网络不可用：相关读数改由腾讯承接或直接标缺',
+      '随机数情绪分、AAPL 占位公告、美股快讯静态快照、固定数字面板已摘除',
+      'MOVE 无可靠免费序列、alternative.me 7 个子指数不公开分项：明确留空，不推测',
     ],
   },
 ];
@@ -53,9 +53,8 @@ export const DataIntegrityPanel = memo(function DataIntegrityPanel() {
         ))}
       </div>
       <p className="text-[0.6875rem] leading-relaxed mt-3 border-t border-[#1a1d26] pt-3" style={{ color: '#f7d44c' }}>
-        重要：本页「今日市场状态」与「指标传导链」只使用真实接口的历史序列；上游不可用时显示「数据不可用」并降低置信度，
-        绝不用模拟值补位。其它页面里标注为「模型估算 / 演示常量」的数字仅用于界面演示，不能作为实盘依据。
-        所有数据均有延迟，本工具仅供研究参考，不构成投资建议。
+        降级链：主源（FRED / 腾讯 / CBOE / alternative.me）→ 备源（财政部 / yfinance / AkShare / 本地侧车）→ 明确标缺；
+        任何一层失败都不会用 mock 或随机数补位。所有数据均有延迟，本工具仅供研究参考，不构成投资建议。
       </p>
     </Panel>
   );

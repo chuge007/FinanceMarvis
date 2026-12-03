@@ -5,14 +5,30 @@
 import { useMemo, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import { usePortfolioStore } from '../../stores/usePortfolioStore';
-import { useSeries } from '../../core/data/hooks';
-import { computeNavRisk, riskContributionProxy } from '../../core/risk/portfolioRisk';
+import { useCatalog, useSeries } from '../../core/data/hooks';
+import { annualizedVolPct, computeNavRisk, riskContributionProxy } from '../../core/risk/portfolioRisk';
 import { useEvidenceStore } from '../../stores/useEvidenceStore';
 import { OverlayChart } from '../../core/charts/OverlayChart';
 import { Button, KeyValue, Panel, Pill } from '../../shared/ui';
 
 function pct(v: number | null | undefined, digits = 1): string {
   return v == null || !Number.isFinite(v) ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(digits)}%`;
+}
+
+/** 与行情解析保持同样的目录匹配口径：先精确 id，再后缀，再标签；优先同市场。 */
+function matchSeriesId(
+  sources: Array<{ id: string; label: string; market?: string }>,
+  symbol: string,
+  market: string,
+): string | null {
+  const text = symbol.trim().toLowerCase();
+  if (!text) return null;
+  const sameMarket = sources.filter((s) => String(s.market ?? '').toUpperCase() === market.toUpperCase());
+  const pool = sameMarket.length ? sameMarket : sources;
+  return pool.find((s) => s.id.toLowerCase() === text)?.id
+    ?? pool.find((s) => s.id.toLowerCase().endsWith(`:${text}`))?.id
+    ?? pool.find((s) => s.label.toLowerCase() === text)?.id
+    ?? null;
 }
 
 export function NavRiskPanel() {
@@ -23,16 +39,44 @@ export function NavRiskPanel() {
   const openEvidence = useEvidenceStore((s) => s.open);
   const [message, setMessage] = useState('');
   const benchmarkId = market === 'CN' ? 'cn:index:sh000300' : 'yahoo:SPY';
+  const catalog = useCatalog();
   const bench = useSeries([benchmarkId], '1y', true);
   const benchmark = useMemo(
     () => (bench.data?.series?.[0]?.points ?? []).map((p) => ({ date: p.date, value: Number(p.value) })).filter((p) => Number.isFinite(p.value)),
     [bench.data],
   );
   const risk = useMemo(() => computeNavRisk(nav, benchmark), [nav, benchmark]);
+
+  // 持仓日线按目录匹配 symbol → seriesId，react-query 按相同 key 缓存，不会因重渲染重复请求。
+  const { seriesIds, seriesBySymbol } = useMemo(() => {
+    const sources = catalog.data?.sources ?? [];
+    const idBySymbol: Record<string, string> = {};
+    for (const p of positions) {
+      if (idBySymbol[p.symbol]) continue;
+      const id = matchSeriesId(sources, p.symbol, p.market);
+      if (id) idBySymbol[p.symbol] = id;
+    }
+    return { seriesIds: [...new Set(Object.values(idBySymbol))], seriesBySymbol: idBySymbol };
+  }, [positions, catalog.data]);
+  const holdingSeries = useSeries(seriesIds, '1y', seriesIds.length > 0);
+  const volBySymbol = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    const bundles = holdingSeries.data?.series ?? [];
+    for (const [symbol, id] of Object.entries(seriesBySymbol)) {
+      const bundle = bundles.find((s) => s.id === id);
+      out[symbol] = annualizedVolPct(bundle?.points ?? []);
+    }
+    return out;
+  }, [holdingSeries.data, seriesBySymbol]);
   const contrib = useMemo(
-    () => riskContributionProxy(positions.map((p) => ({ symbol: p.symbol, weight: p.weight })), {}),
-    [positions],
+    () => riskContributionProxy(
+      positions.map((p) => ({ symbol: p.symbol, weight: p.weight })),
+      volBySymbol,
+      { volBySymbol },
+    ),
+    [positions, volBySymbol],
   );
+  const volUnavailable = contrib.length > 0 && contrib.every((r) => r.contribution == null);
 
   async function record() {
     const out = await recordNav();
@@ -65,9 +109,11 @@ export function NavRiskPanel() {
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <KeyValue label="累计收益" value={pct(risk.totalReturnPct)} />
-        <KeyValue label="最大回撤" value={pct(risk.maxDrawdownPct)} tone={risk.maxDrawdownPct != null && risk.maxDrawdownPct < -15 ? 'bad' : 'neutral'} />
+        <KeyValue label="最大回撤" value={pct(risk.maxDrawdownPct)} tone={risk.maxDrawdownPct != null && risk.maxDrawdownPct > 15 ? 'bad' : 'neutral'} />
         <KeyValue label="年化波动（样本）" value={pct(risk.annVolPct)} />
         <KeyValue label="下行波动（样本）" value={pct(risk.downsideVolPct)} />
+        <KeyValue label="VaR 95%（历史法）" value={pct(risk.var95Pct)} />
+        <KeyValue label="CVaR 95%（历史法）" value={pct(risk.cvar95Pct)} />
         <KeyValue label="Sharpe（样本）" value={risk.sharpe == null ? '—' : risk.sharpe.toFixed(2)} />
         <KeyValue label="Beta vs 基准" value={risk.beta == null ? '—' : risk.beta.toFixed(2)} />
         <KeyValue label="与基准相关性" value={risk.correlation == null ? '—' : risk.correlation.toFixed(2)} />
@@ -82,7 +128,10 @@ export function NavRiskPanel() {
 
       {contrib.length > 0 && (
         <div className="mt-3 rounded border border-[#1a1d26] bg-[#0b0d13] p-2">
-          <div className="mb-1 text-[0.8125rem] text-[#c4c9d6]">风险贡献代理（权重 × 年化波动）</div>
+          <div className="mb-1 text-[0.8125rem] text-[#c4c9d6]">风险贡献代理（权重 × 年化波动 · caliber=proxy）</div>
+          {volUnavailable && (
+            <p className="mb-1 text-[0.75rem] text-[#f7b267]">波动序列不可得：目录未匹配到持仓日线或有效样本不足，风险贡献未计算。</p>
+          )}
           <div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
             {contrib.slice(0, 12).map((r) => (
               <div key={r.symbol} className="flex items-center justify-between gap-2 text-[0.75rem]">

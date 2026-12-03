@@ -20,8 +20,10 @@ import {
   priceMetrics,
   rankRows,
   runBacktest,
+  runWalkForward,
   scoreUniverse,
   type BacktestResult,
+  type WalkForwardResult,
   type FactorKey,
   type ScoredRow,
   type UniverseResult,
@@ -35,6 +37,7 @@ interface CompareRow {
   id: string;
   label: string;
   result: BacktestResult;
+  wf?: WalkForwardResult;
 }
 
 async function mapWithLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -52,6 +55,8 @@ async function mapWithLimit<T, R>(items: T[], limit: number, fn: (item: T) => Pr
 
 export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenStock: (symbol: string) => void }) {
   const [scope, setScope] = useState<'hs300' | 'all'>('hs300');
+  const [pitAsOf, setPitAsOf] = useState('');
+  const [neutralizeIndustry, setNeutralizeIndustry] = useState(false);
   const [universe, setUniverse] = useState<UniverseResult | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loadingUniverse, setLoadingUniverse] = useState(false);
@@ -70,18 +75,21 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
   const [compare, setCompare] = useState<CompareRow[]>([]);
   const [btLoading, setBtLoading] = useState(false);
   const [btNote, setBtNote] = useState('');
+  const [wfEnabled, setWfEnabled] = useState(false);
+  const [wfFolds, setWfFolds] = useState(3);
+  const [wfTrainRatio, setWfTrainRatio] = useState(0.7);
   const loadedKey = useRef('');
 
   useEffect(() => {
     let cancelled = false;
     setLoadingUniverse(true);
     setLoadError('');
-    fetchUniverse(scope, market, 200)
+    fetchUniverse(scope, market, 200, undefined, pitAsOf || undefined)
       .then((data) => { if (!cancelled) setUniverse(data); })
       .catch((err) => { if (!cancelled) setLoadError(err instanceof Error ? err.message : '股票池加载失败'); })
       .finally(() => { if (!cancelled) setLoadingUniverse(false); });
     return () => { cancelled = true; };
-  }, [scope, market]);
+  }, [scope, market, pitAsOf]);
 
   const rows = universe?.rows ?? [];
   const prices = useMemo(() => {
@@ -91,7 +99,11 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
   }, [bars]);
 
   const scoredRows = useMemo(() => rows.map((r) => ({ ...r, pe: livePE.get(r.symbol) ?? r.pe })), [rows, livePE]);
-  const scored = useMemo(() => scoreUniverse(scoredRows, weights, prices), [scoredRows, weights, prices]);
+  const scored = useMemo(
+    () => scoreUniverse(scoredRows, weights, prices, { industryNeutral: neutralizeIndustry }),
+    [scoredRows, weights, prices, neutralizeIndustry],
+  );
+  const industryCoverage = useMemo(() => scored.filter((r) => r.industry).length, [scored]);
   const ranked = useMemo(() => rankRows(scored), [scored]);
   const pool = ranked.slice(0, priceLimit);
 
@@ -148,7 +160,7 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
     setBtLoading(true);
     setBtNote('');
     try {
-      const out = BACKTEST_STRATEGIES.map((s) => ({
+      const out: CompareRow[] = BACKTEST_STRATEGIES.map((s) => ({
         id: s.id,
         label: s.label,
         result: runBacktest(bars, {
@@ -160,6 +172,10 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
           slippageBps,
         }),
       }));
+      if (wfEnabled) {
+        const wf = runWalkForward(bars, { weights, topN, feeBps, slippageBps }, { folds: wfFolds, trainRatio: wfTrainRatio });
+        if (out[0]) out[0] = { ...out[0], wf };
+      }
       const usable = out.filter((r) => r.result.dates.length > 30);
       setCompare(usable);
       if (!usable.length) setBtNote('真实日线样本不足，未生成回测；不生成模拟结果。');
@@ -167,6 +183,8 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
       setBtLoading(false);
     }
   }
+
+  const wfResult = compare.find((r) => r.wf)?.wf;
 
   const equitySeries = useMemo(() => compare.map((r, i) => ({
     id: r.id,
@@ -190,6 +208,13 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
               <option value="all">A股全市场（当日列表）</option>
             </select>
           </Field>
+          <Field label="数据时点（PIT，可选）">
+            <input className={inputCls} value={pitAsOf} onChange={(e) => setPitAsOf(e.target.value)} placeholder="YYYY-MM-DD" aria-label="财务可知时点" />
+          </Field>
+          <label className="flex items-center gap-2 text-[0.8125rem] text-[#aeb4c2]" title="只对少量手工静态行业标签生效；无标签的标的直接标缺，不参与排序。">
+            <input type="checkbox" checked={neutralizeIndustry} onChange={(e) => setNeutralizeIndustry(e.target.checked)} className="accent-[#0ca678]" />
+            行业内标准化（仅已有标签）
+          </label>
           <Field label="策略模板">
             <select
               className={inputCls}
@@ -249,7 +274,7 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
         <>
           <Panel
             title="第二步 · 真实日线与横截面得分"
-            subtitle={`报告期 ${universe.reportDate ?? '—'} · 股票池 ${universe.universeSource ?? '—'} · 数据日期 ${universe.asOf ?? '—'}`}
+            subtitle={`报告期 ${universe.reportDate ?? '—'} · 股票池 ${universe.universeSource ?? '—'} · 数据日期 ${universe.asOf ?? '—'}${universe.pitAsOf ? ` · PIT 可知时点 ${universe.pitAsOf}（pubDate ≤ 该日；首次抓取冻结）` : ' · 非 PIT（最新报告期）'}`}
             actions={
               <Button tone="primary" onClick={() => void loadPrices()} disabled={priceLoading || !pool.length}>
                 {priceLoading ? '取价中…' : '取真实日线并打分'}
@@ -330,7 +355,13 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
                 {!holdings.length && <Empty>还没有可持仓标的。</Empty>}
               </div>
               <p className="mt-2 text-[0.75rem] leading-relaxed text-[#6b7180]">
-                这是研究组合，不是推荐买入清单；未做行业/风格中性化，集中度风险需要自行复核。
+                这是研究组合，不是推荐买入清单；集中度风险需要自行复核。
+                {neutralizeIndustry
+                  ? `已开启行业内标准化：仅 ${industryCoverage}/${scored.length} 只有手工静态行业标签，且同组需 ≥3 只才计算 z-score；其余全部标缺、不参与排序。这不是全市场行业中性化。`
+                  : '未做行业/风格中性化；行业标签覆盖极低，开启后大多数标的会被标缺。'}
+                {pitAsOf
+                  ? `财务按 PIT 可知时点 ${pitAsOf} 构建（首次抓取冻结，非公告当日原始版本）。`
+                  : '财务因子只有最新报告期、没有 PIT 历史回放；当前截面排序不能代表过去任一交易日的可得信息。'}
               </p>
             </Panel>
 
@@ -347,6 +378,22 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
                 </Field>
                 <Field label="费用 bps/边"><input className={inputCls} value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))} inputMode="numeric" /></Field>
                 <Field label="滑点 bps/边"><input className={inputCls} value={slippageBps} onChange={(e) => setSlippageBps(Number(e.target.value))} inputMode="numeric" /></Field>
+              </div>
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                <label className="flex items-center gap-2 text-[0.8125rem] text-[#aeb4c2]">
+                  <input type="checkbox" checked={wfEnabled} onChange={(e) => setWfEnabled(e.target.checked)} className="accent-[#0ca678]" />
+                  Walk-forward（训练段选参，验证段冻结）
+                </label>
+                <Field label="折数">
+                  <select className={inputCls} value={wfFolds} onChange={(e) => setWfFolds(Number(e.target.value))} disabled={!wfEnabled}>
+                    {[2, 3, 4].map((n) => <option key={n} value={n}>{n} 折</option>)}
+                  </select>
+                </Field>
+                <Field label="训练比例">
+                  <select className={inputCls} value={wfTrainRatio} onChange={(e) => setWfTrainRatio(Number(e.target.value))} disabled={!wfEnabled}>
+                    {[0.6, 0.7, 0.8].map((n) => <option key={n} value={n}>{Math.round(n * 100)}%</option>)}
+                  </select>
+                </Field>
               </div>
               {btNote && <p className="mt-2 text-[0.75rem] text-[#f7b267]">{btNote}</p>}
               {compare.length > 0 && (
@@ -381,6 +428,38 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
                       </tbody>
                     </table>
                   </div>
+                  {wfResult && (
+                    <div className="mt-3 rounded border border-[#1a1d26] bg-[#0b0d13] p-3">
+                      <div className="text-[0.75rem] text-[#c4c9d6]">
+                        Walk-forward 分段 · {wfResult.folds} 折 · 训练 {Math.round(wfResult.trainRatio * 100)}% · 验证段合计 {fmt(wfResult.oosMetrics.totalReturn, 1, '%')} / 夏普 {fmt(wfResult.oosMetrics.sharpe)}
+                      </div>
+                      {wfResult.perFold.length > 0 ? (
+                        <div className="mt-2 overflow-auto">
+                          <table className="w-full min-w-[44rem] text-left text-[0.75rem]">
+                            <thead className="text-[#7b8192]">
+                              <tr><th className="py-1 pr-2">折</th><th className="py-1 pr-2">训练区间</th><th className="py-1 pr-2">验证区间</th><th className="py-1 pr-2">选中参数</th><th className="py-1 pr-2 text-right">训练夏普</th><th className="py-1 pr-2 text-right">验证收益</th><th className="py-1 text-right">验证夏普</th></tr>
+                            </thead>
+                            <tbody>
+                              {wfResult.perFold.map((f) => (
+                                <tr key={f.fold} className="border-t border-[#151823]">
+                                  <td className="py-1 pr-2">{f.fold}</td>
+                                  <td className="py-1 pr-2 font-mono text-[#8b91a1]">{wfResult.splitDates.find((s) => s.fold === f.fold)?.train.join(' → ')}</td>
+                                  <td className="py-1 pr-2 font-mono text-[#8b91a1]">{wfResult.splitDates.find((s) => s.fold === f.fold)?.test.join(' → ')}</td>
+                                  <td className="py-1 pr-2 font-mono text-[#8fb0ff]">{f.chosen.strategy} / {f.chosen.rebalanceDays}日</td>
+                                  <td className="py-1 pr-2 text-right font-mono">{fmt(f.trainSharpe)}</td>
+                                  <td className="py-1 pr-2 text-right font-mono">{fmt(f.testReturn, 1, '%')}</td>
+                                  <td className="py-1 text-right font-mono">{fmt(f.testSharpe)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <p className="mt-2 text-[0.75rem] text-[#f7b267]">没有足够样本生成任何有效折。</p>}
+                      <ul className="mt-2 space-y-0.5 text-[0.75rem] leading-relaxed text-[#f7b267]">
+                        {wfResult.limitations.map((item) => <li key={item}>· {item}</li>)}
+                      </ul>
+                    </div>
+                  )}
                   <div className="mt-3">
                     <OverlayChart
                       dates={compare[0].result.dates}
@@ -388,12 +467,13 @@ export function ScreenerTab({ market, onOpenStock }: { market: Market; onOpenSto
                       height="20rem"
                       yLabel="净值（起点 100）"
                       initialHidden={equitySeries.slice(1, -1).map((s) => s.id)}
-                      emptyText="回测样本不足"
+                      emptyText="回测样本不足；非 PIT、无样本外，不作为交易依据"
                     />
                   </div>
                   <p className="mt-2 text-[0.75rem] leading-relaxed text-[#6b7180]">
                     {compare[0].result.note} 样本 {compare[0].result.dates.length} 个交易日，数据截至 {compare[0].result.asOf ?? '—'}；
                     基准为同一批标的的等权买入持有。回测不含涨跌停无法成交、停牌与部分成交的精细撮合。
+                    <span className="text-[#f7b267]"> 选池用当前排名、财务非 PIT；walk-forward 只在训练段选参、验证段冻结，属于参数选择层面的样本外，不是全流程真样本外。结果只用于研究对照，不作为交易依据。</span>
                   </p>
                 </>
               )}

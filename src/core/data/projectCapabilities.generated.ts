@@ -1,6 +1,6 @@
 // 自动生成，请勿手改。生成命令：node scripts/gen-project-capabilities.mjs
-// 生成时间：2026-11-27T07:47:28.912Z
-// 数据来源：D:\FinanceMarvis\Github 下 26 个开源项目的公开函数 / 类 / 导出。
+// 生成时间：2026-12-03T07:50:52.833Z
+// 数据来源：D:\FinanceMarvis\Github 与 Otherfinancialprojects 下 26 个开源项目的公开函数 / 类 / 导出。
 // 全量能力清单在 public/data/project-capabilities.json，运行时按需加载，不进 JS bundle。
 
 export type CapabilityStatus = 'live' | 'backup' | 'key-required' | 'python-required' | 'catalog-only' | 'external-only';
@@ -219,7 +219,7 @@ export const PROJECT_META: ProjectMeta[] = [
     "dir": "Github/yfinance",
     "group": "全球市场",
     "stability": "S4",
-    "status": "live",
+    "status": "catalog-only",
     "requires": [],
     "markets": [
       "us",
@@ -233,15 +233,15 @@ export const PROJECT_META: ProjectMeta[] = [
       "us:eod"
     ],
     "license": "Apache-2.0",
-    "cloned": true,
-    "fileCount": 34,
-    "capabilityCount": 322
+    "cloned": false,
+    "fileCount": 0,
+    "capabilityCount": 0
   },
   {
     "id": "openbb",
     "label": "OpenBB",
     "repo": "OpenBB-finance/OpenBB",
-    "dir": "Github/OpenBB",
+    "dir": "Otherfinancialprojects/OpenBB",
     "group": "全球市场",
     "stability": "S5",
     "status": "catalog-only",
@@ -576,7 +576,7 @@ export const PROJECT_META: ProjectMeta[] = [
     "dir": "Github/vnpy",
     "group": "工具框架",
     "stability": "TOOL",
-    "status": "external-only",
+    "status": "catalog-only",
     "requires": [
       "python311"
     ],
@@ -586,9 +586,9 @@ export const PROJECT_META: ProjectMeta[] = [
     "primaryFor": [],
     "fallbackFor": [],
     "license": "MIT",
-    "cloned": true,
-    "fileCount": 61,
-    "capabilityCount": 491
+    "cloned": false,
+    "fileCount": 0,
+    "capabilityCount": 0
   },
   {
     "id": "pyfolio",
@@ -630,6 +630,6 @@ export const PROJECT_META: ProjectMeta[] = [
   }
 ];
 
-export const CAPABILITIES_TOTAL = 23795;
-export const CAPABILITIES_GENERATED_AT = '2026-11-27T07:47:28.913Z';
+export const CAPABILITIES_TOTAL = 22982;
+export const CAPABILITIES_GENERATED_AT = '2026-12-03T07:50:52.834Z';
 export const CAPABILITIES_URL = '/data/project-capabilities.json';

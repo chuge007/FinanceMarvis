@@ -4,11 +4,17 @@ import { analyzeOptionBattle, type OptionChainData } from '../../src/core/market
 
 describe('Nasdaq option chain parser', () => {
   it('按 drillDownURL 解析到期日，保留 OI/成交量并处理 --', () => {
+    // 用相对今天的未来日期，避免测试在过期日后因解析器过滤而失败。
+    const date1 = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const date2 = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
+    const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const shortDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const drill = (d: string, strikeCode: string) => `/market-activity/stocks/aapl/option-chain/call-put-options/aapl--${d.replace(/-/g, '').slice(2)}c${strikeCode}`;
     const rows = [
-      { expirygroup: 'December 2, 2026' },
+      { expirygroup: longDate(date1) },
       {
         expirygroup: '',
-        expiryDate: 'Dec 2',
+        expiryDate: shortDate(date1),
         strike: '100.00',
         c_Last: '5.20',
         c_Bid: '5.00',
@@ -20,12 +26,12 @@ describe('Nasdaq option chain parser', () => {
         p_Ask: '4.30',
         p_Volume: '900',
         p_Openinterest: '--',
-        drillDownURL: '/market-activity/stocks/aapl/option-chain/call-put-options/aapl--261202c00100000',
+        drillDownURL: drill(date1, '00100000'),
       },
-      { expirygroup: 'December 4, 2026' },
+      { expirygroup: longDate(date2) },
       {
         expirygroup: '',
-        expiryDate: 'Dec 4',
+        expiryDate: shortDate(date2),
         strike: '105.00',
         c_Last: '3.00',
         c_Bid: '2.90',
@@ -37,16 +43,16 @@ describe('Nasdaq option chain parser', () => {
         p_Ask: '6.20',
         p_Volume: '100',
         p_Openinterest: '300',
-        drillDownURL: '/market-activity/stocks/aapl/option-chain/call-put-options/aapl--261204c00105000',
+        drillDownURL: drill(date2, '00105000'),
       },
     ];
     const expiries = parseNasdaqRows(rows, 100, 2);
     expect(expiries).toHaveLength(2);
-    expect(expiries[0].date).toBe('2026-12-02');
+    expect(expiries[0].date).toBe(date1);
     expect(expiries[0].calls[0].openInterest).toBe(2000);
     expect(expiries[0].calls[0].volume).toBe(1234);
     expect(expiries[0].puts[0].openInterest).toBeNull();
-    expect(expiries[1].date).toBe('2026-12-04');
+    expect(expiries[1].date).toBe(date2);
     expect(expiries[1].calls[0].volume).toBeNull();
   });
 });

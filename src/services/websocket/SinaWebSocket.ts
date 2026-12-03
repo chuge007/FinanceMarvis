@@ -93,8 +93,10 @@ export class SinaWebSocketManager {
   }
 
   private toSinaSymbol(symbol: string): string {
-    if (/^[46]/.test(symbol)) return `bj${symbol}`;
+    // 顺序必须先看沪市 6 开头，否则会被下面的北交所规则误判为 bj。
     if (/^6/.test(symbol)) return `sh${symbol}`;
+    if (/^[48]/.test(symbol)) return `bj${symbol}`;
+    if (/^(0|3)/.test(symbol)) return `sz${symbol}`;
     return `sz${symbol}`;
   }
 

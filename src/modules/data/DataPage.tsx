@@ -14,7 +14,7 @@ import { usePortfolioStore } from '../../stores/usePortfolioStore';
 import { useDecisionStore } from '../../stores/useDecisionStore';
 import { useResearchViewStore } from '../../stores/useResearchViewStore';
 import { useAiContextStore } from '../../stores/useAiContextStore';
-import { deleteWorkspace, exportWorkspace, importWorkspace, workspaceStorageNote, type WorkspaceItem } from '../../services/workspace';
+import { deleteWorkspace, exportWorkspace, importWorkspace, listWorkspace, verifyBackup, workspaceStorageNote, type WorkspaceItem } from '../../services/workspace';
 import { SettingsPage } from '../settings/SettingsPage';
 import { Button, Empty, MiniSpark, PageHeader, Panel, Pill, inputCls } from '../../shared/ui';
 
@@ -93,6 +93,7 @@ export function DataPage() {
         noHistory.length ? `无历史序列：${noHistory.slice(0, 12).map((d) => d.id).join('、')}${noHistory.length > 12 ? '…' : ''}` : '所有已登记序列都有历史点。',
         '数据页不生成市场结论；只能说明有哪些序列、覆盖区间与来源。',
       ],
+      evidenceIds: sources.slice(0, 24).map((d) => d.id),
     });
   }, [sources, snapshots.length, tab, filtered.length, query, catalog.data?.meta?.asOf, setAiContext]);
 
@@ -414,9 +415,10 @@ function AdvancedView() {
     setNote('');
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as { version?: number; items?: WorkspaceItem[] };
-      if (!Array.isArray(parsed.items)) throw new Error('文件缺少 items 数组');
-      const result = await importWorkspace(parsed.items, replace);
+      const parsed = JSON.parse(text) as { version?: number; items?: WorkspaceItem[]; checksum?: string };
+      const check = verifyBackup(parsed);
+      if (!check.ok) throw new Error(check.reason ?? '备份校验失败');
+      const result = await importWorkspace(parsed.items!, replace);
       await Promise.all([loadPositions(), loadDecisions(), loadViews()]);
       setNote(`已导入 ${result.written} 条${result.rejected.length ? `，拒绝 ${result.rejected.length} 条` : ''}`);
     } catch (err) {
@@ -478,7 +480,38 @@ function AdvancedView() {
       <Panel title="数据源与凭据配置" subtitle="Key 保存在本机服务端配置中，掩码显示；保存后重启应用生效。">
         <SettingsPage />
       </Panel>
+
+      <AuditPanel />
     </div>
+  );
+}
+
+function AuditPanel() {
+  const [rows, setRows] = useState<Array<WorkspaceItem<{ action: string; target?: string | null; detail?: string | null; at: number }>>>([]);
+  useEffect(() => {
+    let alive = true;
+    void listWorkspace<{ action: string; target?: string | null; detail?: string | null; at: number }>('audit')
+      .then((items) => { if (alive) setRows(items.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50)); })
+      .catch(() => { if (alive) setRows([]); });
+    return () => { alive = false; };
+  }, []);
+  return (
+    <Panel title="操作审计" subtitle="持仓、成交、公司行动与导入的本地留痕；随工作区一起备份，不记录行情查询。">
+      {rows.length === 0 ? (
+        <Empty>还没有操作记录。</Empty>
+      ) : (
+        <ul className="space-y-1 text-[0.75rem] leading-relaxed text-[#8b91a1]">
+          {rows.map((row) => (
+            <li key={row.id} className="flex flex-wrap gap-2">
+              <span className="font-mono text-[#6b7180]">{new Date(row.payload.at || row.updatedAt).toLocaleString('zh-CN')}</span>
+              <span className="text-[#d8dce6]">{row.payload.action}</span>
+              {row.payload.target && <span className="font-mono text-[#8fb0ff]">{row.payload.target}</span>}
+              {row.payload.detail && <span>{row.payload.detail}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 

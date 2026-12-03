@@ -1,6 +1,6 @@
 /** 从研究/选股结果一键加入观察列表：只记录复核条件，不自动下单。 */
 import { useState } from 'react';
-import { useAlertStore } from '../../stores/useAlertStore';
+import { requestNotificationPermission, useAlertStore } from '../../stores/useAlertStore';
 import { Button } from '../ui';
 
 export function QuickWatchButton({
@@ -24,10 +24,12 @@ export function QuickWatchButton({
       targetValue: target ?? 3,
       message: target ? `突破研究价 ${target.toFixed(2)}，需要复核` : '涨幅超过 3%，需要复核',
       enabled: true,
-      notifySound: false,
-      notifyDesktop: false,
+      notifySound: true,
+      notifyDesktop: true,
       cooldownMinutes: 60,
     });
+    // 用户点击属于手势，顺带请求桌面通知；被拒时观察列表仍保留声音提醒与手动授权按钮。
+    void requestNotificationPermission();
     setDone(true);
   }
 

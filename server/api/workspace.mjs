@@ -27,9 +27,11 @@ const KINDS = new Set([
   'review',
   'nav',
   'alert-event',
+  'corporate-action',
+  'audit',
 ])
 const MAX_PAYLOAD = 320 * 1024
-const VERSIONED_KINDS = new Set(['position', 'trade', 'watchlist', 'profile', 'plan', 'review'])
+const VERSIONED_KINDS = new Set(['position', 'trade', 'watchlist', 'profile', 'plan', 'review', 'corporate-action', 'audit'])
 
 const today = () => new Date().toISOString().slice(0, 10)
 

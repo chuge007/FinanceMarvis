@@ -58,6 +58,17 @@ export function useMarketFacts(range = '2y') {
     return list;
   }, [a.data, b.data]);
 
+  // 每条序列自带真实 asOf；信封 asOf 只是「今天」，不能拿来算数据龄期。
+  const latestDataDate = useMemo(() => {
+    const dates = [...(a.data?.series ?? []), ...(b.data?.series ?? [])]
+      .map((bundle: any) => bundle?.meta?.asOf)
+      .filter((d: unknown): d is string => typeof d === 'string' && d.length > 0)
+      .sort();
+    return dates.length ? dates[dates.length - 1] : null;
+  }, [a.data, b.data]);
+
+  const fetchedAt = a.data?.meta?.fetchedAt ?? b.data?.meta?.fetchedAt ?? null;
+
   const byId = useMemo(() => Object.fromEntries(facts.map((f) => [f.def.id, f])), [facts]);
   const missing = facts.filter((f) => f.status === 'missing').map((f) => f.def.label);
   const stale = facts.filter((f) => f.stale).map((f) => f.def.label);
@@ -71,6 +82,10 @@ export function useMarketFacts(range = '2y') {
     fetching: a.isFetching || b.isFetching,
     error: a.error ?? b.error ?? null,
     asOf: a.data?.meta?.asOf ?? b.data?.meta?.asOf ?? null,
+    /** 最新一条真实数据日期（来自各序列 meta.asOf），不是当天日期。 */
+    latestDataDate,
+    /** 响应生成时刻，仅表示前端数据是否陈旧。 */
+    fetchedAt,
   };
 }
 

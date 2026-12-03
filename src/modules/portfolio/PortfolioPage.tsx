@@ -8,18 +8,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import { usePortfolioStore, type Position, type PositionInput } from '../../stores/usePortfolioStore';
+import { tradePerformance, linkDecisionsToTrades } from '../../core/portfolio/performance';
+import { riskBreach } from '../../core/portfolio/risk';
+import { computeNavRisk } from '../../core/risk/portfolioRisk';
 import { useDecisionStore, OUTCOME_LABEL, dueForReview, outcomeStats, type DecisionEntry, type DecisionOutcome } from '../../stores/useDecisionStore';
 import { useAlertStore } from '../../stores/useAlertStore';
 import { useProfileStore } from '../../stores/useProfileStore';
 import { PositionSizingPanel } from './PositionSizingPanel';
 import { NavRiskPanel } from './NavRiskPanel';
+import { LiquidityCorrelationPanel } from './LiquidityCorrelationPanel';
 import { HedgeProxyPanel } from './HedgeProxyPanel';
 import { useMarketFacts } from '../../core/market/useMarketFacts';
-import { buildActions, buildMarketState, portfolioRisk, type ActionCard, type StructureInput } from '../../core/market/insights';
-import { useSnapshot } from '../../core/data/hooks';
+import { buildActions, buildMarketState, portfolioRisk, rebalanceOrders, type ActionCard, type StructureInput } from '../../core/market/insights';
+import { futuCall, useFutuStatus, useSnapshot } from '../../core/data/hooks';
 import { useAiContextStore } from '../../stores/useAiContextStore';
 import { TWorkspace } from './TWorkspace';
 import { Button, Empty, Field, KeyValue, PageHeader, Panel, Pill, inputCls, toneText } from '../../shared/ui';
+import { readJSON } from '../../shared/utils/localStore';
 
 type Tab = 'positions' | 'risk' | 'actions' | 'journal' | 'review';
 
@@ -32,6 +37,12 @@ const TABS: Array<{ id: Tab; label: string; hint: string }> = [
 ];
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** 下单前 6 问与今日页共用同一份本机勾选记录；未完成不做买入。 */
+function pretradeReady(): boolean {
+  const saved = readJSON<{ date: string; checked: boolean[] } | null>('marvis.pretrade.v1', null);
+  return saved?.date === today() && saved.checked.length === 6 && saved.checked.every(Boolean);
+}
 
 const MARKET_NAME: Record<string, string> = { CN: 'A 股', US: '美股', HK: '港股', CRYPTO: '加密', OTHER: '其他' };
 const ASSET_NAME: Record<string, string> = {
@@ -54,10 +65,13 @@ const EMPTY_FORM: PositionInput & { currency: string; sector: string; thesis: st
   priceMode: 'auto',
   market: 'CN',
   currency: 'CNY',
+  fxToBase: undefined,
   assetClass: 'stock',
   sector: '',
   thesis: '',
   targetWeight: undefined,
+  stopLoss: null,
+  takeProfit: null,
 };
 
 export function PortfolioPage() {
@@ -86,6 +100,9 @@ export function PortfolioPage() {
   const risk = useMemo(() => portfolioRisk(positions), [positions]);
   const due = dueForReview(decisions);
   const stats = outcomeStats(decisions);
+  const trades = usePortfolioStore((s) => s.trades);
+  const perf = useMemo(() => tradePerformance(trades), [trades]);
+  const linked = useMemo(() => linkDecisionsToTrades(decisions, trades), [decisions, trades]);
 
   useEffect(() => {
     const lines = positions.length
@@ -139,13 +156,39 @@ export function PortfolioPage() {
       {tab === 'risk' && <RiskPanel positions={positions} risk={risk} summary={summary} />}
       {tab === 'actions' && <ActionsPanel />}
       {tab === 'journal' && <JournalPanel entries={decisions} />}
-      {tab === 'review' && <ReviewPanel entries={decisions} due={due} stats={stats} />}
+      {tab === 'review' && <ReviewPanel entries={decisions} due={due} stats={stats} perf={perf} linked={linked} />}
 
       {alerts.length > 0 && tab === 'actions' && (
         <p className="text-[0.75rem] text-[#7b8192]">观察列表 {alerts.length} 条；触发条件在「市场 → 观察列表」复核。</p>
       )}
     </div>
   );
+}
+
+/** 富途只读持仓 → 本地台账输入；不覆盖已有记录，只用于差异对账与补录。 */
+function brokerRowsToInputs(rows: unknown[], market: 'CN' | 'US'): PositionInput[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((raw) => {
+    const r = raw as Record<string, unknown>;
+    const symbol = String(r.code ?? r.stock_code ?? r.symbol ?? '')
+      .split('.')
+      .pop()
+      ?.trim()
+      .toUpperCase() ?? '';
+    const quantity = Number(r.qty ?? r.position_qty ?? 0);
+    const avgCost = Number(r.cost_price ?? r.avg_cost ?? r.cost ?? 0);
+    if (!symbol || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(avgCost) || avgCost <= 0) return [];
+    return [{
+      symbol,
+      name: String(r.stock_name ?? r.name ?? symbol),
+      quantity,
+      avgCost,
+      market,
+      currency: String(r.currency ?? (market === 'US' ? 'USD' : 'CNY')),
+      source: 'broker-readonly' as const,
+      asOf: today(),
+    }];
+  });
 }
 
 function PositionsPanel({
@@ -163,6 +206,8 @@ function PositionsPanel({
   const setCash = usePortfolioStore((s) => s.setCash);
   const importCsv = usePortfolioStore((s) => s.importCsv);
   const refreshQuotes = usePortfolioStore((s) => s.refreshQuotes);
+  const actions = usePortfolioStore((s) => s.actions);
+  const addCorporateAction = usePortfolioStore((s) => s.addCorporateAction);
   const trades = usePortfolioStore((s) => s.trades);
   const addTrade = usePortfolioStore((s) => s.addTrade);
   const quotesLoading = usePortfolioStore((s) => s.quotesLoading);
@@ -172,10 +217,17 @@ function PositionsPanel({
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [cashDraft, setCashDraft] = useState(String(cash || ''));
   const [csv, setCsv] = useState('');
-  const [tradeForm, setTradeForm] = useState({ symbol: '', type: 'buy' as 'buy' | 'sell', quantity: 0, price: 0, fee: 0, planId: '', note: '' });
+  const [tradeForm, setTradeForm] = useState({ symbol: '', type: 'buy' as 'buy' | 'sell', quantity: 0, price: 0, fee: 0, commission: 0, stampDuty: 0, transferFee: 0, planId: '', note: '' });
   const [tradeNote, setTradeNote] = useState('');
+  const [caForm, setCaForm] = useState({ symbol: '', type: 'dividend' as 'dividend' | 'split', value: 0, date: today(), note: '' });
+  const [caNote, setCaNote] = useState('');
   const [note, setNote] = useState('');
   const [rejected, setRejected] = useState<string[]>([]);
+  const [brokerRows, setBrokerRows] = useState<PositionInput[] | null>(null);
+  const [brokerNote, setBrokerNote] = useState('');
+  const [brokerBusy, setBrokerBusy] = useState(false);
+  const market = useAppStore((s) => s.market);
+  const futuStatus = useFutuStatus();
 
   useEffect(() => {
     setCashDraft(String(cash || ''));
@@ -200,10 +252,13 @@ function PositionsPanel({
       priceMode: p.priceMode,
       market: p.market,
       currency: p.currency,
+      fxToBase: p.fxToBase ?? undefined,
       assetClass: p.assetClass,
       sector: p.sector ?? '',
       thesis: p.thesis ?? '',
       targetWeight: p.targetWeight,
+      stopLoss: p.stopLoss ?? null,
+      takeProfit: p.takeProfit ?? null,
     });
     setFormOpen(true);
     setNote('');
@@ -241,8 +296,86 @@ function PositionsPanel({
     if (result.added) setCsv('');
   }
 
+  async function loadBrokerPositions() {
+    setBrokerBusy(true);
+    setBrokerNote('');
+    try {
+      const env = await futuCall<unknown[]>('portfolio', { market });
+      const missing = env.meta?.missing ?? [];
+      if (missing.length) {
+        setBrokerRows([]);
+        setBrokerNote(`券商只读持仓不可得：${missing.join('；')}`);
+        return;
+      }
+      const inputs = brokerRowsToInputs(env.data, market);
+      setBrokerRows(inputs);
+      setBrokerNote(`已读取 ${inputs.length} 条券商持仓（SIMULATE 只读）；仅展示差异，不覆盖本地台账。`);
+    } catch (err) {
+      setBrokerRows([]);
+      setBrokerNote(err instanceof Error ? err.message : '读取券商持仓失败');
+    } finally {
+      setBrokerBusy(false);
+    }
+  }
+
+  async function importBrokerPositions() {
+    if (!brokerRows?.length) return;
+    const existing = new Set(positions.map((p) => p.symbol.toUpperCase()));
+    let added = 0;
+    let skipped = 0;
+    for (const row of brokerRows) {
+      const key = row.symbol.toUpperCase();
+      if (existing.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await addPosition(row);
+        existing.add(key);
+        added += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+    setBrokerRows(null);
+    setBrokerNote(`已补录 ${added} 条，跳过已存在或无效 ${skipped} 条；来源标记为券商只读。`);
+  }
+
+  async function submitCorporateAction() {
+    setCaNote('');
+    try {
+      await addCorporateAction({
+        symbol: caForm.symbol || positions[0]?.symbol || '',
+        type: caForm.type,
+        value: caForm.value,
+        date: caForm.date,
+        note: caForm.note || undefined,
+      });
+      setCaNote(`已应用：${caForm.type === 'split' ? '拆股' : '现金分红'} ${caForm.value}，成本/数量已调整。`);
+      setCaForm({ ...caForm, value: 0, note: '' });
+    } catch (err) {
+      setCaNote(err instanceof Error ? err.message : '公司行动保存失败');
+    }
+  }
+
   async function submitTrade() {
     setTradeNote('');
+    if (tradeForm.type === 'buy') {
+      if (!pretradeReady()) {
+        setTradeNote('风控门禁：请先在「今日 → 下单前 6 问」逐项确认后再录入买入。');
+        return;
+      }
+      const symbolKey = (tradeForm.symbol || positions[0]?.symbol || '').trim().toUpperCase();
+      const existing = positions.find((p) => p.symbol.toUpperCase() === symbolKey);
+      const addedValue = tradeForm.quantity * tradeForm.price;
+      const projectedSingle = (existing?.marketValue ?? 0) + addedValue;
+      const projectedAssets = summary.totalAssets + addedValue;
+      if (projectedAssets > 0 && projectedSingle / projectedAssets > 0.25) {
+        setTradeNote(`风控门禁：买入后 ${symbolKey} 占比 ${(projectedSingle / projectedAssets * 100).toFixed(1)}%，超过 25% 单票上限。`);
+        return;
+      }
+    }
+    const hasBreakdown = tradeForm.commission > 0 || tradeForm.stampDuty > 0 || tradeForm.transferFee > 0;
     try {
       const trade = await addTrade({
         symbol: (tradeForm.symbol || positions[0]?.symbol || '').trim(),
@@ -250,11 +383,18 @@ function PositionsPanel({
         quantity: tradeForm.quantity,
         price: tradeForm.price,
         fee: tradeForm.fee,
+        ...(hasBreakdown ? {
+          feeBreakdown: {
+            commission: tradeForm.commission,
+            stampDuty: tradeForm.stampDuty,
+            transferFee: tradeForm.transferFee,
+          },
+        } : {}),
         planId: tradeForm.planId || undefined,
         note: tradeForm.note || undefined,
       });
       setTradeNote(`已记录 ${trade.type === 'buy' ? '买入' : '卖出'} ${trade.symbol} ${trade.quantity} 股，费用 ${trade.fee}`);
-      setTradeForm({ ...tradeForm, quantity: 0, price: 0, fee: 0, planId: '', note: '' });
+      setTradeForm({ ...tradeForm, quantity: 0, price: 0, fee: 0, commission: 0, stampDuty: 0, transferFee: 0, planId: '', note: '' });
     } catch (err) {
       setTradeNote(err instanceof Error ? err.message : '流水保存失败');
     }
@@ -280,6 +420,11 @@ function PositionsPanel({
         <Metric label="现金" value={summary.cash.toLocaleString('en-US', { maximumFractionDigits: 0 })} note="手工录入，默认 0" />
         <Metric label="总资产" value={summary.totalAssets.toLocaleString('en-US', { maximumFractionDigits: 0 })} note="持仓市值 + 现金" />
       </div>
+      {summary.mixedCurrencyUnconverted && (
+        <div className="rounded border border-[#f59e4b]/30 bg-[#f59e4b]/5 px-3 py-2 text-[0.8125rem] text-[#f7b267]">
+          持仓含多币种（{summary.fxMissingCurrencies.join('、')}）但未录入换算到 {summary.baseCurrency} 的汇率；上方市值与盈亏为原币直接相加，<strong>不可用于跨市场比较</strong>。请在持仓编辑中填写「换算汇率」。
+        </div>
+      )}
       <p className="text-[0.75rem] text-[#6b7180]">
         行情时点 {quotesAsOf ?? '—'} · {quotesLoading ? '正在刷新…' : '自动/手工价按录入设置'}
       </p>
@@ -320,6 +465,7 @@ function PositionsPanel({
                 </select>
               </Field>
               <Field label="币种"><input className={inputCls} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })} /></Field>
+              <Field label="换算汇率（→CNY）"><input className={inputCls} value={form.fxToBase ?? ''} onChange={(e) => setForm({ ...form, fxToBase: e.target.value === '' ? undefined : Number(e.target.value) })} inputMode="decimal" placeholder="非人民币持仓必填，如 USD=7.2" /></Field>
               <Field label="资产类别">
                 <select className={inputCls} value={form.assetClass} onChange={(e) => setForm({ ...form, assetClass: e.target.value as PositionInput['assetClass'] })}>
                   <option value="stock">股票</option>
@@ -333,6 +479,8 @@ function PositionsPanel({
               </Field>
               <Field label="行业"><input className={inputCls} value={form.sector} onChange={(e) => setForm({ ...form, sector: e.target.value })} placeholder="食品饮料" /></Field>
               <Field label="目标权重 %"><input className={inputCls} value={form.targetWeight ?? ''} onChange={(e) => setForm({ ...form, targetWeight: e.target.value === '' ? undefined : Number(e.target.value) })} inputMode="decimal" /></Field>
+              <Field label="止损价"><input className={inputCls} value={form.stopLoss ?? ''} onChange={(e) => setForm({ ...form, stopLoss: e.target.value === '' ? null : Number(e.target.value) })} inputMode="decimal" placeholder="未设置" /></Field>
+              <Field label="止盈价"><input className={inputCls} value={form.takeProfit ?? ''} onChange={(e) => setForm({ ...form, takeProfit: e.target.value === '' ? null : Number(e.target.value) })} inputMode="decimal" placeholder="未设置" /></Field>
             </div>
             <Field label="投资假设" className="mt-2" hint="写清楚为什么持有、什么情况下失效；复盘时才判断得了是判断错误还是执行偏差。">
               <input className={inputCls} value={form.thesis} onChange={(e) => setForm({ ...form, thesis: e.target.value })} placeholder="例如：高端白酒需求稳定，估值处于历史中低位" />
@@ -393,7 +541,7 @@ function PositionsPanel({
                     <td className="py-2 pr-3 text-right font-mono text-[#d8dce6]">{p.weight.toFixed(1)}%</td>
                     <td className="max-w-[16rem] py-2 pr-3">
                       <div className="truncate text-[0.75rem] text-[#aeb4c2]" title={p.thesis ?? ''}>{p.thesis || '未记录投资假设'}</div>
-                      <div className="font-mono text-[0.75rem] text-[#6b7180]">{p.asOf ?? '未标日期'} · 目标 {p.targetWeight == null ? '—' : `${p.targetWeight}%`}</div>
+                      <div className="font-mono text-[0.75rem] text-[#6b7180]">{p.asOf ?? '未标日期'} · 目标 {p.targetWeight == null ? '—' : `${p.targetWeight}%`} · 止损 {p.stopLoss ?? '—'} / 止盈 {p.takeProfit ?? '—'}</div>
                     </td>
                     <td className="py-2">
                       <div className="flex gap-1">
@@ -436,7 +584,88 @@ function PositionsPanel({
             </ul>
           )}
         </Panel>
+
+        <Panel
+          title="券商只读对账"
+          subtitle="本机 OpenD + futu-api 就绪时可读取 SIMULATE 持仓；只展示差异并补录，不推送订单、不覆盖本地记录。"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => void loadBrokerPositions()} disabled={brokerBusy || !futuStatus.data?.available}>
+              {brokerBusy ? '读取中…' : '读取券商持仓'}
+            </Button>
+            {brokerRows && brokerRows.length > 0 && (
+              <Button tone="primary" onClick={() => void importBrokerPositions()}>补录差异持仓</Button>
+            )}
+            <span className="text-[0.75rem] text-[#7b8192]">
+              {futuStatus.data?.available ? '侧车就绪 · 只读' : '侧车不可用：需 OpenD 127.0.0.1:11111 与 futu-api'}
+            </span>
+          </div>
+          {brokerNote && <p className="mt-2 text-[0.75rem] text-[#8fb0ff]">{brokerNote}</p>}
+          {brokerRows && brokerRows.length > 0 && (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[32rem] text-[0.75rem]">
+                <thead className="text-[#7b8192]">
+                  <tr><th className="text-left py-1">标的</th><th className="text-right py-1">券商数量</th><th className="text-right py-1">本地数量</th><th className="text-left py-1">差异</th></tr>
+                </thead>
+                <tbody>
+                  {brokerRows.map((row) => {
+                    const local = positions.find((p) => p.symbol.toUpperCase() === row.symbol.toUpperCase());
+                    const diff = local ? row.quantity - local.quantity : row.quantity;
+                    return (
+                      <tr key={row.symbol} className="border-t border-[#1a1d26]">
+                        <td className="py-1 font-mono text-[#d8dce6]">{row.symbol}</td>
+                        <td className="py-1 text-right font-mono">{row.quantity}</td>
+                        <td className="py-1 text-right font-mono">{local ? local.quantity : '—'}</td>
+                        <td className={`py-1 ${diff === 0 ? 'text-[#0ca678]' : 'text-[#f7b267]'}`}>
+                          {local ? (diff === 0 ? '一致' : `差 ${diff > 0 ? '+' : ''}${diff}`) : '本地缺失'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
       </div>
+
+      <Panel
+        title="公司行动"
+        subtitle="现金分红按每股下调成本；拆股按新股/旧股比例同步调整数量与成本。不写回券商，只调整本机台账。"
+      >
+        {positions.length === 0 ? (
+          <Empty>没有持仓，无法应用公司行动。</Empty>
+        ) : (
+          <>
+            <div className="grid gap-2 md:grid-cols-5">
+              <Field label="标的">
+                <select className={inputCls} value={caForm.symbol || positions[0]?.symbol} onChange={(e) => setCaForm({ ...caForm, symbol: e.target.value })}>
+                  {positions.map((p) => <option key={p.id} value={p.symbol}>{p.symbol}</option>)}
+                </select>
+              </Field>
+              <Field label="类型">
+                <select className={inputCls} value={caForm.type} onChange={(e) => setCaForm({ ...caForm, type: e.target.value as 'dividend' | 'split' })}>
+                  <option value="dividend">现金分红（每股）</option>
+                  <option value="split">拆股（新股/旧股）</option>
+                </select>
+              </Field>
+              <Field label={caForm.type === 'split' ? '比例' : '每股金额'}>
+                <input className={inputCls} value={caForm.value || ''} onChange={(e) => setCaForm({ ...caForm, value: Number(e.target.value) })} inputMode="decimal" placeholder={caForm.type === 'split' ? '2' : '0.5'} />
+              </Field>
+              <Field label="日期"><input className={inputCls} value={caForm.date} onChange={(e) => setCaForm({ ...caForm, date: e.target.value })} /></Field>
+              <div className="flex items-end"><Button tone="primary" onClick={() => void submitCorporateAction()}>应用</Button></div>
+            </div>
+            {caNote && <p className="mt-2 text-[0.75rem] text-[#8fb0ff]">{caNote}</p>}
+            {actions.length > 0 && (
+              <ul className="mt-2 space-y-1 text-[0.75rem] text-[#8b91a1]">
+                {actions.slice(-6).reverse().map((a) => (
+                  <li key={a.id}>· {a.date} {a.symbol} {a.type === 'split' ? `拆股 1→${a.value}` : `分红 ${a.value}/股`}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Panel>
 
       <Panel
         title="交易流水"
@@ -459,6 +688,12 @@ function PositionsPanel({
         <div className="mt-2 grid gap-2 md:grid-cols-2">
           <Field label="关联计划 ID（可选）"><input className={inputCls} value={tradeForm.planId} onChange={(e) => setTradeForm({ ...tradeForm, planId: e.target.value })} placeholder="plan_..." /></Field>
           <Field label="备注（可选）"><input className={inputCls} value={tradeForm.note} onChange={(e) => setTradeForm({ ...tradeForm, note: e.target.value })} placeholder="执行原因/滑点" /></Field>
+        </div>
+        <div className="mt-2 grid gap-2 md:grid-cols-4">
+          <Field label="佣金（可选）"><input className={inputCls} value={tradeForm.commission || ''} onChange={(e) => setTradeForm({ ...tradeForm, commission: Number(e.target.value) })} inputMode="decimal" /></Field>
+          <Field label="印花税（可选）"><input className={inputCls} value={tradeForm.stampDuty || ''} onChange={(e) => setTradeForm({ ...tradeForm, stampDuty: Number(e.target.value) })} inputMode="decimal" /></Field>
+          <Field label="过户费（可选）"><input className={inputCls} value={tradeForm.transferFee || ''} onChange={(e) => setTradeForm({ ...tradeForm, transferFee: Number(e.target.value) })} inputMode="decimal" /></Field>
+          <p className="self-end text-[0.75rem] leading-relaxed text-[#6b7180]">任一项填写后以三项合计作为总费用；不填则用上方「费用」。</p>
         </div>
         {tradeNote && <p className="mt-2 text-[0.75rem] text-[#8fb0ff]">{tradeNote}</p>}
 
@@ -485,7 +720,9 @@ function PositionsPanel({
                     <td className="py-1.5 pr-3 text-[#d8dce6]">{t.type === 'buy' ? '买入' : '卖出'} · {t.symbol}</td>
                     <td className="py-1.5 pr-3 text-right font-mono text-[#aeb4c2]">{t.quantity}</td>
                     <td className="py-1.5 pr-3 text-right font-mono text-[#aeb4c2]">{t.price.toFixed(2)}</td>
-                    <td className="py-1.5 pr-3 text-right font-mono text-[#aeb4c2]">{t.fee.toFixed(2)}</td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-[#aeb4c2]" title={t.feeBreakdown ? `佣金 ${t.feeBreakdown.commission ?? 0} · 印花税 ${t.feeBreakdown.stampDuty ?? 0} · 过户费 ${t.feeBreakdown.transferFee ?? 0}` : undefined}>
+                      {t.fee.toFixed(2)}{t.feeBreakdown ? ' *' : ''}
+                    </td>
                     <td className={`py-1.5 pr-3 text-right font-mono ${t.realizedPnl == null ? 'text-[#7b8192]' : t.realizedPnl >= 0 ? 'text-[#ff7b80]' : 'text-[#3dd9a4]'}`}>
                       {t.realizedPnl == null ? '—' : `${t.realizedPnl >= 0 ? '+' : ''}${t.realizedPnl.toFixed(2)}`}
                     </td>
@@ -510,9 +747,36 @@ function RiskPanel({
   risk: ReturnType<typeof portfolioRisk>;
   summary: ReturnType<typeof usePortfolioStore.getState>['summary'];
 }) {
+  const nav = usePortfolioStore((s) => s.nav);
+  const drawdownPct = useMemo(() => computeNavRisk(nav).maxDrawdownPct, [nav]);
+  const breaches = useMemo(
+    () => riskBreach({
+      maxWeight: risk.maxWeight,
+      marketWeights: risk.byMarket,
+      sectorWeights: risk.bySector,
+      drawdownPct,
+    }),
+    [risk, drawdownPct],
+  );
   return (
     <div className="space-y-4">
       <NavRiskPanel />
+      <LiquidityCorrelationPanel positions={positions} />
+      <Panel title="风险硬阈值" subtitle="统一口径：单票 25% / 单市场 70% / 单行业 40% / 回撤 15%；越界只报警，不代替你减仓。">
+        {breaches.length === 0 ? (
+          <p className="text-[0.8125rem] text-[#0ca678]">当前没有越界项。</p>
+        ) : (
+          <ul className="space-y-1 text-[0.8125rem]">
+            {breaches.map((b) => (
+              <li key={`${b.rule}-${b.label}`} className="flex flex-wrap items-center gap-2">
+                <Pill tone={b.severity === 'high' ? 'bad' : 'warn'}>{b.severity === 'high' ? '高' : '中'}</Pill>
+                <span className="text-[#d8dce6]">{b.label}</span>
+                <span className="font-mono text-[#f7b267]">{b.value.toFixed(1)}% / 上限 {b.limit}%</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
       <HedgeProxyPanel />
       <Panel title="集中度与暴露" subtitle="只用当前台账能算出的部分；VaR、回撤等需要逐日持仓序列，未积累时明确写不可计算。">
         {positions.length === 0 ? (
@@ -550,7 +814,7 @@ function RiskPanel({
         <ul className="space-y-1 text-[0.8125rem] leading-relaxed text-[#8b91a1]">
           <li>· 组合日收益序列：需要逐日持仓快照；当前只有当前时点持仓，无法还原历史权重。</li>
           <li>· VaR / CVaR / 最大回撤 / Sharpe：在组合收益序列不足 100~250 个样本前不计算。</li>
-          <li>· 流动性变现与相关性拥挤：需要 ADV20、逐笔相关矩阵与券源数据，本机未接入时不参与结论。</li>
+          <li>· 流动性变现与拥挤度：ADV20 与持仓相关矩阵见上方面板（仅真实个股日线）；券源与冲击成本仍未接入，不参与结论。</li>
         </ul>
         <p className="mt-2 text-[0.75rem] text-[#6b7180]">这是有意的：宁可显示不可计算，也不用基准收益冒充组合风险。</p>
       </Panel>
@@ -591,6 +855,15 @@ function ActionsPanel() {
   const risk = useMemo(() => portfolioRisk(positions), [positions]);
   const state = useMemo(() => buildMarketState(factsState.byId, structure, positions, risk, market), [factsState.byId, structure, positions, risk, market]);
   const actions = useMemo(() => buildActions(factsState.byId, state, positions, risk, structure, market), [factsState.byId, state, positions, risk, structure, market]);
+  const rebalance = useMemo(() => {
+    const targets: Record<string, number | null | undefined> = {};
+    const prices: Record<string, number | null | undefined> = {};
+    for (const p of positions) {
+      targets[p.symbol] = p.targetWeight;
+      prices[p.symbol] = p.currentPrice;
+    }
+    return rebalanceOrders(positions, targets, prices, {});
+  }, [positions]);
 
   async function record(action: ActionCard, status: 'adopted' | 'ignored') {
     await addDecision({
@@ -599,6 +872,7 @@ function ActionsPanel() {
       action: action.title,
       kind: 'action',
       ruleId: action.ruleId,
+      planId: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       basis: action.basis,
       trigger: action.trigger,
       invalidation: action.invalidation,
@@ -613,6 +887,45 @@ function ActionsPanel() {
   return (
     <div className="space-y-4">
       <PositionSizingPanel positions={positions} summary={summary} maxLossPct={profile?.maxLossPct ?? null} />
+      <Panel
+        title="再平衡调仓清单"
+        subtitle="按持仓里填写的目标权重计算买卖股数（A 股整手 100 股），只做测算，不代下单。未填目标权重的标的不参与。"
+      >
+        {rebalance.orders.length === 0 ? (
+          <Empty>{rebalance.note ?? '没有可计算的调仓（需同时填写目标权重与可用现价）。'}</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[42rem] border-collapse text-[0.8125rem]">
+              <thead>
+                <tr className="border-b border-[#2a3040] text-left text-[0.75rem] text-[#7b8192]">
+                  <th className="py-1.5 pr-3 font-normal">标的</th>
+                  <th className="py-1.5 pr-3 font-normal">方向</th>
+                  <th className="py-1.5 pr-3 text-right font-normal">股数</th>
+                  <th className="py-1.5 pr-3 text-right font-normal">名义金额</th>
+                  <th className="py-1.5 pr-3 text-right font-normal">预计费用</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rebalance.orders.map((o) => (
+                  <tr key={`${o.symbol}-${o.side}`} className="border-b border-[#151823] last:border-0">
+                    <td className="py-1.5 pr-3 text-[#d8dce6]">{o.symbol}</td>
+                    <td className="py-1.5 pr-3">
+                      <Pill tone={o.side === 'buy' ? 'good' : 'bad'}>{o.side === 'buy' ? '买入' : '卖出'}</Pill>
+                    </td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-[#b0b5c0]">{o.shares}</td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-[#b0b5c0]">{o.estimatedValue.toFixed(0)}</td>
+                    <td className="py-1.5 pr-3 text-right font-mono text-[#8b91a1]">{o.estimatedFee.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-2 text-[0.75rem] text-[#8b91a1]">
+              毛买入 {rebalance.grossBuy.toFixed(0)} · 毛卖出 {rebalance.grossSell.toFixed(0)} · 预计费用 {rebalance.estimatedFees.toFixed(2)}
+              {rebalance.skipped.length > 0 ? ` · 跳过：${rebalance.skipped.slice(0, 4).join('；')}` : ''}
+            </p>
+          </div>
+        )}
+      </Panel>
       <Panel title="当前市场状态" subtitle="动作参考从这四行状态与真实持仓推导；冲突时会在卡片里写明。">
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
           {state.rows.map((row) => (
@@ -786,13 +1099,37 @@ function ReviewPanel({
   entries,
   due,
   stats,
+  perf,
+  linked,
 }: {
   entries: DecisionEntry[];
   due: DecisionEntry[];
   stats: ReturnType<typeof outcomeStats>;
+  perf: ReturnType<typeof tradePerformance>;
+  linked: ReturnType<typeof linkDecisionsToTrades>;
 }) {
   const review = useDecisionStore((s) => s.review);
   const [drafts, setDrafts] = useState<Record<string, { outcome: DecisionOutcome; note: string }>>({});
+  const attribution = useMemo(() => {
+    const bySource = new Map<string, { total: number; correct: number }>();
+    for (const entry of entries.filter((e) => e.outcome)) {
+      const key = entry.ruleId ? `规则 ${entry.ruleId}` : entry.kind === 'plan' ? '仓位计划' : '手工记录';
+      const row = bySource.get(key) ?? { total: 0, correct: 0 };
+      row.total += 1;
+      if (entry.outcome === 'correct') row.correct += 1;
+      bySource.set(key, row);
+    }
+    const pnlOf = (rows: typeof linked) => rows.reduce((sum, row) => sum + row.trades.reduce((s, t) => s + (t.realizedPnl ?? 0), 0), 0);
+    const precise = linked.filter((l) => l.trades.length > 0 && !l.isInferred);
+    const inferred = linked.filter((l) => l.trades.length > 0 && l.isInferred);
+    return {
+      bySource: [...bySource.entries()].sort((a, b) => b[1].total - a[1].total),
+      precise: precise.length,
+      inferred: inferred.length,
+      precisePnl: pnlOf(precise),
+      inferredPnl: pnlOf(inferred),
+    };
+  }, [entries, linked]);
 
   return (
     <div className="space-y-4">
@@ -802,6 +1139,46 @@ function ReviewPanel({
           {(Object.keys(OUTCOME_LABEL) as DecisionOutcome[]).map((k) => (
             <Metric key={k} label={OUTCOME_LABEL[k]} value={String(stats.byOutcome[k])} note="条" />
           ))}
+        </div>
+      </Panel>
+
+      <Panel
+        title="交易绩效（来自已实现流水）"
+        subtitle="胜率、盈亏比与期望值只统计已卖出的成交；样本不足时不下结论，且不与判断归因混为一谈。"
+      >
+        <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
+          <Metric label="已闭合" value={String(perf.closedTrades)} note="卖出流水" />
+          <Metric label="胜率" value={perf.winRate == null ? '—' : `${perf.winRate.toFixed(1)}%`} note={perf.insufficient ? '样本不足' : `${perf.wins} 胜 / ${perf.losses} 负`} />
+          <Metric label="盈亏比" value={perf.profitFactor == null ? '—' : perf.profitFactor.toFixed(2)} note="总盈利 / 总亏损" />
+          <Metric label="期望值" value={perf.expectancy == null ? '—' : perf.expectancy.toFixed(2)} note="每笔平均已实现盈亏" />
+          <Metric label="平均盈利" value={perf.avgWin == null ? '—' : perf.avgWin.toFixed(2)} note="含费用" />
+          <Metric label="平均亏损" value={perf.avgLoss == null ? '—' : perf.avgLoss.toFixed(2)} note="含费用" />
+        </div>
+        <p className="mt-2 text-[0.75rem] text-[#8b91a1]">{perf.note} · 已实现合计 {perf.totalRealizedPnl.toFixed(2)}</p>
+        {linked.some((l) => l.trades.length > 0) && (
+          <p className="mt-1 text-[0.75rem] text-[#6b7180]">
+            {linked.filter((l) => l.trades.length > 0).length} 条决策已关联到成交流水（{linked.filter((l) => l.trades.length > 0 && !l.isInferred).length} 条按计划号精确关联，其余为同标的 30 天内推断关联）。
+          </p>
+        )}
+      </Panel>
+
+      <Panel title="交叉归因" subtitle="按决策来源看判断命中，按关联强度看已实现盈亏；样本少时只作为线索，不下规则优劣结论。">
+        {attribution.bySource.length === 0 ? (
+          <Empty>还没有已复盘决策，无法归因。</Empty>
+        ) : (
+          <ul className="space-y-1 text-[0.8125rem]">
+            {attribution.bySource.map(([key, row]) => (
+              <li key={key} className="flex flex-wrap items-center gap-2">
+                <span className="text-[#d8dce6]">{key}</span>
+                <span className="font-mono text-[#8fb0ff]">{row.correct}/{row.total} 判断成立</span>
+                <span className="text-[#6b7180]">{row.total ? `${((row.correct / row.total) * 100).toFixed(0)}%` : '—'}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <KeyValue label="按计划号精确关联" value={`${attribution.precise} 条 · 已实现 ${attribution.precisePnl.toFixed(0)}`} />
+          <KeyValue label="同标的推断关联" value={`${attribution.inferred} 条 · 已实现 ${attribution.inferredPnl.toFixed(0)}`} />
         </div>
       </Panel>
 

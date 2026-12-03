@@ -91,8 +91,23 @@ export class MarketDataWebSocket {
     };
 
     this.ws.onmessage = (event: MessageEvent) => {
+      const raw = typeof event.data === 'string' ? event.data : '';
+      // 新浪 wskt 推的是文本 `var hq_str_sh600519="..."`，不是本模块约定的 JSON 信封。
+      // 这里按「频道前缀 + 原始文本」分发给订阅者，由上层解析器（如 SinaWebSocket.parseQuote）处理。
+      if (!raw.trim().startsWith('{')) {
+        const match = raw.match(/var hq_str_(?:sh|sz|bj|us)?([A-Za-z0-9.]+)=/);
+        if (!match) return;
+        const symbol = match[1];
+        for (const [channel, callbacks] of this.subscriptions) {
+          if (!channel.endsWith(`:${symbol}`)) continue;
+          callbacks.forEach((cb) => {
+            try { cb(raw); } catch (error) { console.error('[WS] Callback error:', error); }
+          });
+        }
+        return;
+      }
       try {
-        const message: WebSocketMessage = JSON.parse(event.data);
+        const message: WebSocketMessage = JSON.parse(raw);
         this.dispatch(message);
       } catch (error) {
         console.error('[WS] Failed to parse message:', error);

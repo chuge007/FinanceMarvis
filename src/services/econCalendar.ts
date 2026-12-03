@@ -125,7 +125,7 @@ export function fomcToEvents(dates: string[], from: Date = new Date(), horizon =
         kind: 'fomc' as const,
         label: 'FOMC 决议',
         detail:
-          '美联储议息会议决议公布（美东 14:00，北京时间次日凌晨）。会前波动常收敛，会后方向一次性释放；不要在决议前后临时放大仓位。',
+          '美联储议息会议决议公布。日历源只提供日期，不提供发布时刻与时区；美东 14:00 仅为惯例说明、非本次数据字段。会前波动常收敛，会后方向一次性释放；不要在决议前后临时放大仓位。',
         daysAway,
       };
     })

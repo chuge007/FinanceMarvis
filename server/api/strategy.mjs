@@ -180,6 +180,8 @@ export function registerStrategyRoutes(router, { db, adapters, dataSidecar }) {
     const scope = ctx.query.get('scope') === 'all' ? 'all' : 'hs300'
     const limit = Math.min(500, Math.max(20, Number(ctx.query.get('limit')) || 200))
     const symbol = String(ctx.query.get('symbol') ?? '').trim()
+    const asOfParam = String(ctx.query.get('asOf') ?? '').trim()
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfParam) ? asOfParam : undefined
     const gate = universeGate(adapters, market)
     if (!gate.available || market !== 'CN') {
       const reason = market === 'US'
@@ -197,12 +199,13 @@ export function registerStrategyRoutes(router, { db, adapters, dataSidecar }) {
       return
     }
     try {
-      const data = await adapters.stockUniverse.fetch({ market, scope, limit })
+      const data = await adapters.stockUniverse.fetch({ market, scope, limit, ...(asOf ? { asOf } : {}) })
       const fields = [
         'symbol', 'name', 'market', 'asOf', 'source',
         'revenue', 'netProfit', 'roe', 'grossMargin', 'debtRatio',
         'operatingCashFlow', 'profitGrowth', 'revenueGrowth',
         'pe', 'pb', 'marketCap', 'listed', 'isST', 'suspended', 'adv', 'listedDays',
+        'statDate', 'pubDate',
       ]
       const selected = symbol
         ? data.rows.filter((row) => String(row?.symbol ?? '') === symbol || String(row?.code ?? '').endsWith(symbol))
@@ -217,10 +220,13 @@ export function registerStrategyRoutes(router, { db, adapters, dataSidecar }) {
       sendJson(res, 200, envelope({
         available: true, market, scope, rows, coverage: data.coverage,
         universeSource: data.source, reportDate: data.reportDate, asOf: data.asOf,
+        pitAsOf: data.pitAsOf ?? null,
         fields, note: '横截面原始字段；momentum/volatility 需行情日线，前端单独取数，缺则显式标注',
       }, {
         source: 'local:strategy', asOf: data.asOf,
-        caliber: `${data.source} 股票池 + 东财最新报告期批量财务（非历史 PIT）`,
+        caliber: data.pitAsOf
+          ? data.caliber
+          : `${data.source} 股票池 + 东财最新报告期批量财务（非历史 PIT）`,
         note: `覆盖 ${data.coverage.covered}/${data.coverage.total}；报告期 ${data.reportDate}`,
       }))
     } catch (err) {
@@ -436,6 +442,9 @@ export function registerStrategyRoutes(router, { db, adapters, dataSidecar }) {
       slow,
       feeBps,
       slippageBps,
+      trainRatio,
+      engine: run.engine,
+      modelVersion: run.modelVersion,
       totalReturn: run.totalReturn,
       metrics: run.metrics,
     })

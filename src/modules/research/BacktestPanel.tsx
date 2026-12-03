@@ -50,12 +50,19 @@ interface BacktestRun {
     splitDate: string | null;
     inSample: SampleSlice | null;
     outOfSample: SampleSlice | null;
+    isTrueOutOfSample?: boolean;
+    note?: string;
+  };
+  sensitivity?: {
+    grid: Array<{ fast: number; slow: number; inSampleReturn: number; outOfSampleReturn: number; inSampleSharpe: number | null }>;
+    note: string;
   };
   costs: { feeBps: number; slippageBps: number; perSideBps: number; transitions: number; note: string };
   assumptions: Record<string, string | boolean>;
   skipped: number;
   range?: { start: string | null; end: string | null };
   tradesLog: Array<{ entryDate: string | null; exitDate: string | null; ret: number; open?: boolean }>;
+  allTrades?: Array<{ entryDate: string | null; exitDate: string | null; ret: number; open?: boolean }>;
 }
 
 function fmt(v: number | null | undefined, digits = 2, suffix = ''): string {
@@ -74,7 +81,7 @@ function downloadCsv(filename: string, content: string) {
 
 function tradesCsv(run: BacktestRun): string {
   const header = 'entryDate,exitDate,returnPct,open';
-  const rows = run.tradesLog.map((trade) => [
+  const rows = (run.allTrades ?? run.tradesLog).map((trade) => [
     trade.entryDate ?? '',
     trade.exitDate ?? '',
     (trade.ret * 100).toFixed(4),
@@ -214,7 +221,32 @@ export function BacktestPanel({ defaultSeriesId }: { defaultSeriesId?: string })
                 <p>成本：{run.costs.note} 换仓 {run.costs.transitions} 次；跳过非正价/缺失点 {run.skipped} 个。</p>
                 <p className="mt-1">成交假设：{String(run.assumptions.execution)}；同日成交 {String(run.assumptions.sameBar)}；T+1 约束 {String(run.assumptions.tPlusOne)}；强制平仓 {String(run.assumptions.forcedExit)}。</p>
                 <p className="mt-1 text-[#f7b267]">回测只用于验证规则在历史样本上的行为；不提供目标价、买卖点，也不代表未来收益。</p>
+                {run.sample.note && <p className="mt-1 text-[#f7b267]">{run.sample.note}</p>}
               </div>
+
+              {run.sensitivity && run.sensitivity.grid.length > 0 && (
+                <div className="rounded border border-[#1a1d26] bg-[#0b0d13] p-3">
+                  <div className="text-[0.75rem] text-[#c4c9d6]">参数敏感性（{run.sensitivity.grid.length} 组）</div>
+                  <p className="mt-1 text-[0.75rem] text-[#6b7180]">{run.sensitivity.note}</p>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full text-left text-[0.75rem]">
+                      <thead className="text-[#7b8192]">
+                        <tr><th className="py-1 pr-3">快/慢线</th><th className="py-1 pr-3 text-right">前段收益</th><th className="py-1 pr-3 text-right">后段收益</th><th className="py-1 text-right">前段夏普</th></tr>
+                      </thead>
+                      <tbody>
+                        {run.sensitivity.grid.slice(0, 8).map((row) => (
+                          <tr key={`${row.fast}-${row.slow}`} className="border-t border-[#151823]">
+                            <td className="py-1 pr-3 font-mono">{row.fast}/{row.slow}</td>
+                            <td className="py-1 pr-3 text-right font-mono">{fmt(row.inSampleReturn, 1, '%')}</td>
+                            <td className="py-1 pr-3 text-right font-mono">{fmt(row.outOfSampleReturn, 1, '%')}</td>
+                            <td className="py-1 text-right font-mono">{fmt(row.inSampleSharpe)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div data-testid="backtest-trades">
                 <Panel

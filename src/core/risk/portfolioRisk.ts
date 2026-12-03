@@ -24,10 +24,14 @@ export interface NavRisk {
   beta: number | null;
   correlation: number | null;
   benchmarkReturnPct: number | null;
+  /** 历史法 95% 单日 VaR / CVaR，按损失幅度记正数（%）。 */
+  var95Pct: number | null;
+  cvar95Pct: number | null;
   unavailable: string[];
 }
 
 const MEAN_REQUIRED = 20;
+const VAR_REQUIRED = 100;
 
 function mean(values: number[]): number | null {
   if (!values.length) return null;
@@ -80,6 +84,8 @@ export function computeNavRisk(
     beta: null,
     correlation: null,
     benchmarkReturnPct: null,
+    var95Pct: null,
+    cvar95Pct: null,
     unavailable: [],
   };
   if (points.length < 2) {
@@ -103,10 +109,22 @@ export function computeNavRisk(
   out.bestDayPct = Math.max(...returns);
   out.worstDayPct = Math.min(...returns);
   if (returns.length >= 2) out.annVolPct = sd == null ? null : sd * Math.sqrt(252);
+  if (returns.length >= VAR_REQUIRED) {
+    const sorted = [...returns].sort((a, b) => a - b);
+    const idx = Math.max(0, Math.ceil(sorted.length * 0.05) - 1);
+    const cutoff = sorted[idx];
+    const tail = sorted.filter((r) => r <= cutoff);
+    const tailMean = mean(tail);
+    out.var95Pct = cutoff < 0 ? -cutoff : 0;
+    out.cvar95Pct = tailMean != null && tailMean < 0 ? -tailMean : 0;
+  } else {
+    out.unavailable.push(`VaR/CVaR 需要至少 ${VAR_REQUIRED} 个日收益样本，当前 ${returns.length} 个。`);
+  }
   const downside = returns.filter((r) => r < 0);
   if (downside.length >= 2) {
-    const dsd = stdev(downside.map((r) => r * 100)) ?? 0;
-    out.downsideVolPct = (dsd / 100) * Math.sqrt(252) * 100;
+    // returns 已是百分数，不能再 ×100；否则下行波动被放大约 100 倍。
+    const dsd = stdev(downside) ?? 0;
+    out.downsideVolPct = dsd * Math.sqrt(252);
   }
   if (returns.length >= MEAN_REQUIRED && sd != null && sd > 0) {
     out.sharpe = ((mean(returns) as number) / sd) * Math.sqrt(252);
@@ -134,7 +152,8 @@ export function computeNavRisk(
       if (out.correlation != null && sd != null && bsd != null && bsd > 0) {
         out.beta = out.correlation * (sd / bsd);
       }
-      out.benchmarkReturnPct = (brs.reduce((a, b) => a + b, 0));
+      // 累计收益必须复利，不能把每日收益直接相加。
+      out.benchmarkReturnPct = (brs.reduce((a, r) => a * (1 + r / 100), 1) - 1) * 100;
     } else {
       out.unavailable.push('基准与净值共同交易日不足 3 个，不计算 Beta/相关性。');
     }
@@ -145,15 +164,64 @@ export function computeNavRisk(
   return out;
 }
 
-/** 风险贡献代理 = 权重 × 年化波动；不是真实风险分解，界面必须标注。 */
-export function riskContributionProxy(positions: Array<{ symbol: string; weight: number }>, vols: Record<string, number | null>) {
+export interface PricePoint {
+  date: string;
+  value: number;
+}
+
+export interface RiskContributionOptions {
+  /** 按 symbol 索引的日线收盘序列；vols 缺失时用于计算年化波动。 */
+  series?: Record<string, PricePoint[] | null | undefined>;
+  /** 已按 symbol 索引好的年化波动（百分数），优先级高于 series。 */
+  volBySymbol?: Record<string, number | null | undefined>;
+}
+
+/** 由日线序列估算年化波动（%）；少于 3 个有效观测返回 null，不伪造波动。 */
+export function annualizedVolPct(points: PricePoint[] | null | undefined): number | null {
+  const values = [...(points ?? [])]
+    .filter((p) => p && Number.isFinite(Number(p.value)) && Number(p.value) > 0)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .map((p) => Number(p.value));
+  if (values.length < 3) return null;
+  const returns: number[] = [];
+  for (let i = 1; i < values.length; i++) returns.push((values[i] / values[i - 1] - 1) * 100);
+  const sd = stdev(returns);
+  return sd == null ? null : sd * Math.sqrt(252);
+}
+
+/**
+ * 风险贡献代理 = 权重 × 年化波动；不是真实风险分解，界面必须标注 caliber='proxy'。
+ * vols 保持原签名；新增 options 用于从真实日线序列或 volBySymbol 补算缺失波动。
+ */
+export function riskContributionProxy(
+  positions: Array<{ symbol: string; weight: number }>,
+  vols: Record<string, number | null>,
+  options: RiskContributionOptions = {},
+) {
   const rows = positions.map((p) => {
-    const vol = vols[p.symbol] ?? null;
+    let vol: number | null = vols[p.symbol] ?? null;
+    let volSource: 'input' | 'volBySymbol' | 'series' | 'missing' = vol != null ? 'input' : 'missing';
+    if (vol == null) {
+      const provided = options.volBySymbol?.[p.symbol];
+      if (provided != null && Number.isFinite(provided)) {
+        vol = provided;
+        volSource = 'volBySymbol';
+      }
+    }
+    if (vol == null) {
+      const computed = annualizedVolPct(options.series?.[p.symbol]);
+      if (computed != null) {
+        vol = computed;
+        volSource = 'series';
+      }
+    }
     return {
       symbol: p.symbol,
       weight: p.weight,
       vol,
+      volSource,
       contribution: vol != null ? (p.weight / 100) * vol : null,
+      caliber: 'proxy' as const,
     };
   }).sort((a, b) => (b.contribution ?? -1) - (a.contribution ?? -1));
   return rows;

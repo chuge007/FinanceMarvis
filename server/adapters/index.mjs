@@ -56,6 +56,19 @@ export function buildAdapters({ transport, config, log }) {
     ...(config.profile === 'lean' ? [] : createOptionalSnapshots({ tushare, fmp, alphaVantage, twelveData })),
   ]
 
+  // 侧车 / 外部客户端能力以独立探测接口为准；未经探测一律 unavailable，避免「已安装」被误读为可用。
+  // 调用方若把探测结果注入 config.capabilityProbe，则这里直接采用探测值。
+  const probe = config?.capabilityProbe ?? {}
+  const probePath = {
+    'python-runtime': '/api/v1/data-sidecar/status',
+    baostock: '/api/v1/data-sidecar/status',
+    futu: '/api/v1/futu/status',
+    'data-sidecar': '/api/v1/data-sidecar/status',
+    wbgapi: '/api/v1/data-sidecar/status',
+    pytrends: '/api/v1/data-sidecar/status',
+    yfinance: '/api/v1/data-sidecar/status',
+    wind: '/api/v1/wind/status',
+  }
   const capabilities = [
     {
       id: 'tushare',
@@ -78,14 +91,14 @@ export function buildAdapters({ transport, config, log }) {
     {
       id: 'python-runtime',
       label: 'Python 3.11+ 运行时（侧车依赖）',
-      available: false,
-      hint: '本机 Python 3.8 不满足 AkShare / edgartools / ccxt；安装 3.11+ 并设 MARVIS_PYTHON 后重试',
+      available: probe['python-runtime'] ?? false,
+      hint: `状态以 ${probePath['python-runtime']} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'baostock',
       label: 'baostock（A 股 K 线备源）',
-      available: false,
-      hint: '需 Python 3.11+ 与 baostock；装库后在「数据」页查看探测结果',
+      available: probe.baostock ?? false,
+      hint: `状态以 ${probePath.baostock} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'alpha-vantage',
@@ -122,39 +135,38 @@ export function buildAdapters({ transport, config, log }) {
     {
       id: 'futu',
       label: '富途 OpenD（实时逐笔 / 期权链）',
-      available: false,
-      hint: '需本机运行 OpenD（127.0.0.1:11111）并安装 Python futu-api',
+      available: probe.futu ?? false,
+      hint: `状态以 ${probePath.futu} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'data-sidecar',
       label: 'Python 数据侧车（AkShare / EDGAR / ccxt / 世行 / Yahoo / Trends）',
-      // 实际可用状态由 /api/v1/data-sidecar/status 探测；这里只给安装指引，不假报可用。
-      available: false,
-      hint: '运行 py -3.11 -m pip install -r sidecar/requirements-data.txt 后，在「数据」页查看探测结果',
+      available: probe['data-sidecar'] ?? false,
+      hint: `状态以 ${probePath['data-sidecar']} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'wbgapi',
       label: '世界银行 WDI（1600+ 指标，免 Key）',
-      available: false,
-      hint: '已安装 wbgapi；通过侧车 wbgapi.series 取数，在「数据」页使用 wb:* 序列',
+      available: probe.wbgapi ?? false,
+      hint: `状态以 ${probePath.wbgapi} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'pytrends',
       label: 'Google Trends 搜索热度（免 Key）',
-      available: false,
-      hint: '已安装 pytrends；非官方接口，仅作关注度代理，限流时显示「缺」',
+      available: probe.pytrends ?? false,
+      hint: `状态以 ${probePath.pytrends} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'yfinance',
       label: 'Yahoo Finance 侧车（免 Key，需代理）',
-      available: false,
-      hint: '已安装 yfinance；走本机代理，与 FMP 主源交叉核对后才可换主',
+      available: probe.yfinance ?? false,
+      hint: `状态以 ${probePath.yfinance} 探测为准；未探测前显示不可得`,
     },
     {
       id: 'wind',
       label: 'Wind Alice（研报 / 信用 / 配置结论）',
-      available: false,
-      hint: '需安装 Wind Alice CLI 并完成登录',
+      available: probe.wind ?? false,
+      hint: `状态以 ${probePath.wind} 探测为准；未探测前显示不可得`,
     },
   ]
 

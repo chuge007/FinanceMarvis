@@ -22,14 +22,17 @@ import { useAppStore } from '../../stores/useAppStore';
 import { usePortfolioStore } from '../../stores/usePortfolioStore';
 import { useDecisionStore, type DecisionEntry } from '../../stores/useDecisionStore';
 import { useAlertStore } from '../../stores/useAlertStore';
-import { useSnapshot, useHealth } from '../../core/data/hooks';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSnapshot, useHealth, useRefresh } from '../../core/data/hooks';
 import { useAiContextStore } from '../../stores/useAiContextStore';
 import { resolveSessionMode, SESSION_LABEL, SESSION_NOTE } from '../../core/market/session';
 import { buildAssistantBrief } from '../../core/market/summary';
 import { EvidenceDrawer } from '../../shared/components/EvidenceDrawer';
 import { CrossAssetTable } from '../../shared/components/CrossAssetTable';
 import { MarketPanorama } from './MarketPanorama';
+import { SessionFocusBar } from './SessionFocusBar';
 import { EventBattlePanel } from './EventBattlePanel';
+import { PreTradeChecklist } from '../rhythm/components/TodayThree';
 import {
   Button,
   Divider,
@@ -95,6 +98,7 @@ interface CalendarSnap {
   available?: boolean;
   events?: CalendarEvent[];
   asOf?: string;
+  caliber?: string;
   _fetchedAt?: string;
 }
 
@@ -112,7 +116,7 @@ export function TodayPage() {
   const openResearch = useAppStore((s) => s.openResearch);
   const market = useAppStore((s) => s.market);
   const factsState = useMarketFacts();
-  const { facts, byId, missing, stale, loading, error, asOf } = factsState;
+  const { facts, byId, missing, stale, loading, error, asOf, latestDataDate, fetchedAt } = factsState;
 
   const positions = usePortfolioStore((s) => s.positions);
   const summary = usePortfolioStore((s) => s.summary);
@@ -133,6 +137,9 @@ export function TodayPage() {
     'global:calendar',
   ]);
   const health = useHealth();
+  const refresh = useRefresh('snapshots');
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
 
   const [evidence, setEvidence] = useState<Fact | null>(null);
   const [saved, setSaved] = useState<Record<string, 'adopted' | 'ignored'>>({});
@@ -224,6 +231,50 @@ export function TodayPage() {
     setAiContext({ page: 'today', label: '今日指挥屏', asOf: asOf ?? undefined, lines, evidenceIds: aiEvidenceIds });
   }, [state, mainline, events, actions, positions, summary, risk, asOf, setAiContext, aiEvidenceIds]);
 
+  /** 盘中手动刷新：服务端快照重抓 + 前端序列/快照缓存失效。 */
+  async function refreshAll() {
+    setRefreshing(true);
+    try {
+      await refresh();
+      await snap.refetch();
+      await queryClient.invalidateQueries({ queryKey: ['series'] });
+      await queryClient.invalidateQueries({ queryKey: ['option-chain'] });
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  /** 盘中每 60 秒重取快照与序列；非交易时段不轮询，避免无意义请求。 */
+  useEffect(() => {
+    if (mode !== 'intraday') return;
+    const refetchSnap = snap.refetch;
+    const timer = window.setInterval(() => {
+      void refetchSnap();
+      void queryClient.invalidateQueries({ queryKey: ['series'] });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [mode, snap.refetch, queryClient]);
+
+  /** 数据龄期：用真实数据日期与响应生成时刻，不再拿「今天零点」冒充数据时间。 */
+  const dataAge = (() => {
+    if (!latestDataDate) return null;
+    const stamp = Date.parse(latestDataDate.length === 10 ? `${latestDataDate}T00:00:00` : latestDataDate);
+    if (!Number.isFinite(stamp)) return null;
+    const minutes = Math.max(0, Math.round((Date.now() - stamp) / 60_000));
+    const days = minutes / 1440;
+    return {
+      minutes,
+      days,
+      label: days >= 1 ? `${Math.floor(days)} 天 ${minutes % 1440} 分钟` : `${minutes} 分钟`,
+      tone: days > 3 ? 'bad' as const : days > 1 ? 'warn' as const : 'good' as const,
+    };
+  })();
+  const snapshotAgeMinutes = (() => {
+    if (!fetchedAt) return null;
+    const stamp = Date.parse(fetchedAt);
+    return Number.isFinite(stamp) ? Math.max(0, Math.round((Date.now() - stamp) / 60_000)) : null;
+  })();
+
   async function recordAction(action: ActionCard, status: 'adopted' | 'ignored') {
     await addDecision({
       title: action.title,
@@ -231,6 +282,7 @@ export function TodayPage() {
       action: action.title,
       kind: 'action',
       ruleId: action.ruleId,
+      planId: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       basis: action.basis,
       trigger: action.trigger,
       invalidation: action.invalidation,
@@ -272,9 +324,30 @@ export function TodayPage() {
             <Pill tone={error ? 'bad' : loading ? 'warn' : 'good'}>
               {error ? '数据服务异常' : loading ? '加载中' : `数据 ${asOf ?? '—'}`}
             </Pill>
+            {dataAge != null && (
+              <Pill
+                tone={dataAge.tone}
+                title="按最新序列的真实数据日期计算；日线/宏观序列不能用于盘中实时决策"
+              >
+                数据日期 {latestDataDate} · 龄期 {dataAge.label}
+              </Pill>
+            )}
+            {snapshotAgeMinutes != null && (
+              <Pill
+                tone={snapshotAgeMinutes > 5 ? 'bad' : snapshotAgeMinutes > 2 ? 'warn' : 'good'}
+                title="快照响应生成时刻距现在；超过 5 分钟请点「刷新数据」"
+              >
+                快照龄期 {snapshotAgeMinutes} 分钟
+              </Pill>
+            )}
+            <Button onClick={() => void refreshAll()} disabled={refreshing} title="重抓快照并失效本地缓存">
+              {refreshing ? '刷新中…' : '刷新数据'}
+            </Button>
           </div>
         }
       />
+
+      <SessionFocusBar mode={brief.mode} sessionFocus={brief.sessionFocus} />
 
       {/* 助理摘要：先给结论，再给证据与动作入口 */}
       <Panel bodyClassName="p-4" className="border-[#4078ff]/30 bg-[linear-gradient(135deg,rgba(64,120,255,0.08),rgba(15,17,24,1)_45%)]">
@@ -578,6 +651,10 @@ export function TodayPage() {
             </div>
           </Panel>
 
+          <Panel title="下单前 6 问" subtitle="新增加敞口前逐项确认；勾选按日期存本机，未完成前不建议下单。">
+            <PreTradeChecklist defaultOpen />
+          </Panel>
+
           <Panel title="今日关键事件" subtitle="按重要性筛选；已公布显示实际值，未公布只列预期与前值。">
             {upcoming.length === 0 ? (
               <Empty>未来 7 天没有重要性 ≥2 的日历事件，或日历数据不可得。</Empty>
@@ -598,7 +675,11 @@ export function TodayPage() {
                     </div>
                   </div>
                 ))}
-                <p className="text-[0.75rem] text-[#6b7180]">来源 global:calendar · 数据日期 {calendar?.asOf ?? calendar?._fetchedAt?.slice(0, 10) ?? '—'}；事件只说明时间，不自动解释价格。</p>
+                <p className="text-[0.75rem] text-[#6b7180]">
+                  来源 global:calendar · 数据日期 {calendar?.asOf ?? calendar?._fetchedAt?.slice(0, 10) ?? '—'}；事件只说明时间，不自动解释价格。
+                  发布时刻与时区未由上游提供，以下均为按日期显示的预约时点；{mode === 'weekend' ? '当前为周末休市。' : '交易时段仅按周末近似，交易所节假日日历未接入。'}
+                </p>
+                {calendar?.caliber && <p className="text-[0.75rem] text-[#6b7180]">口径：{calendar.caliber}</p>}
               </div>
             )}
           </Panel>

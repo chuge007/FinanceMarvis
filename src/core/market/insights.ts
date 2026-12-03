@@ -709,6 +709,112 @@ export function portfolioRisk(positions: Position[]): {
   };
 }
 
+export interface RebalanceOrder {
+  symbol: string;
+  side: 'buy' | 'sell';
+  shares: number;
+  estimatedValue: number;
+  estimatedFee: number;
+}
+
+export interface RebalancePlan {
+  orders: RebalanceOrder[];
+  grossBuy: number;
+  grossSell: number;
+  /** 正数表示净现金流出（买入多于卖出）。 */
+  netCash: number;
+  estimatedFees: number;
+  /** 因缺目标权重/现价等原因未生成订单的标的。 */
+  skipped: string[];
+  caliber: 'estimate';
+  note: string;
+}
+
+export interface RebalanceOptions {
+  /** 佣金费率，默认万三。 */
+  feeRate?: number;
+  /** 单笔最低佣金；默认 A 股 5 元、其它市场 0。 */
+  minFee?: number;
+  /** 卖出附加费率；默认 A 股印花税万五、其它市场 0。 */
+  sellFeeRate?: number;
+}
+
+/**
+ * 再平衡可执行股数：按传入目标权重（百分数）与当前总市值推算买卖股数。
+ * 只做估算，不检查 T+1、涨跌停、流动性与实际可用现金；传入权重不做归一化。
+ */
+export function rebalanceOrders(
+  positions: Position[],
+  targetWeights: Record<string, number | null | undefined>,
+  prices: Record<string, number | null | undefined>,
+  lotSizes: Record<string, number | null | undefined>,
+  options: RebalanceOptions = {},
+): RebalancePlan {
+  const totalValue = positions.reduce((sum, p) => sum + (Number.isFinite(p.marketValue) ? p.marketValue : 0), 0);
+  const marketBySymbol = new Map(positions.map((p) => [p.symbol, p.market]));
+  const skipped: string[] = [];
+  const orders: RebalanceOrder[] = [];
+  let grossBuy = 0;
+  let grossSell = 0;
+  let estimatedFees = 0;
+
+  for (const p of positions) {
+    const rawTarget = targetWeights[p.symbol];
+    const target = Number(rawTarget);
+    if (!Number.isFinite(target) || target < 0 || !(totalValue > 0)) continue;
+    const rawPrice = prices[p.symbol];
+    const price = Number(rawPrice);
+    if (!(price > 0)) {
+      skipped.push(`${p.symbol}（现价不可得）`);
+      continue;
+    }
+    const market = marketBySymbol.get(p.symbol) ?? 'OTHER';
+    const defaultLot = market === 'CN' ? 100 : 1;
+    const rawLot = Number(lotSizes[p.symbol]);
+    const lot = Number.isFinite(rawLot) && rawLot >= 1 ? Math.max(1, Math.floor(rawLot)) : defaultLot;
+    const delta = (totalValue * target) / 100 - p.marketValue;
+    if (!Number.isFinite(delta) || Math.abs(delta) < price) continue;
+    const side: 'buy' | 'sell' = delta > 0 ? 'buy' : 'sell';
+    let shares = Math.floor(Math.abs(delta) / price / lot) * lot;
+    if (side === 'sell') {
+      const sellable = Math.max(0, Math.floor(Number(p.quantity) / lot) * lot);
+      shares = Math.min(shares, sellable);
+    }
+    if (shares <= 0) continue;
+
+    const estimatedValue = shares * price;
+    const feeRate = Number(options.feeRate);
+    const rate = Number.isFinite(feeRate) && feeRate >= 0 ? feeRate : 0.0003;
+    const rawMinFee = Number(options.minFee);
+    const minFee = Number.isFinite(rawMinFee) && rawMinFee >= 0 ? rawMinFee : market === 'CN' ? 5 : 0;
+    const rawSellFeeRate = Number(options.sellFeeRate);
+    const sellFeeRate = Number.isFinite(rawSellFeeRate) && rawSellFeeRate >= 0
+      ? rawSellFeeRate
+      : market === 'CN' ? 0.0005 : 0;
+    const estimatedFee = Math.max(estimatedValue * rate, minFee)
+      + (side === 'sell' ? estimatedValue * sellFeeRate : 0);
+
+    orders.push({ symbol: p.symbol, side, shares, estimatedValue, estimatedFee });
+    if (side === 'buy') grossBuy += estimatedValue;
+    else grossSell += estimatedValue;
+    estimatedFees += estimatedFee;
+  }
+
+  orders.sort((a, b) => b.estimatedValue - a.estimatedValue || a.symbol.localeCompare(b.symbol));
+  return {
+    orders,
+    grossBuy,
+    grossSell,
+    netCash: grossBuy - grossSell,
+    estimatedFees,
+    skipped,
+    caliber: 'estimate',
+    note: skipped.length
+      ? `${skipped.join('、')} 未生成订单；未做 T+1、涨跌停、流动性与可用现金检查。`
+      : '未做 T+1、涨跌停、流动性与可用现金检查。',
+  };
+}
+
 /** 规则化操作参考：风险优先，其次组合，最后观察；宁可不给动作。 */
 export function buildActions(
   facts: Record<string, Fact>,
@@ -877,6 +983,16 @@ export function buildActions(
     .filter((d) => Math.abs(d.delta) >= 5);
   if (drift.length) {
     const worst = drift.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
+    const targetWeights: Record<string, number> = {};
+    const prices: Record<string, number> = {};
+    for (const p of positions) {
+      if (p.targetWeight != null && Number.isFinite(p.targetWeight)) targetWeights[p.symbol] = p.targetWeight;
+      if (p.currentPrice > 0) prices[p.symbol] = p.currentPrice;
+    }
+    const plan = rebalanceOrders(positions, targetWeights, prices, {});
+    const orderText = plan.orders.length
+      ? plan.orders.slice(0, 3).map((o) => `${o.side === 'buy' ? '买' : '卖'} ${o.shares} 股（约 ${o.estimatedValue.toFixed(0)}）`).join('、')
+      : '现价或股数不可得';
     actions.push({
       id: 'rebalance',
       type: 'portfolio',
@@ -890,7 +1006,7 @@ export function buildActions(
       trigger: '偏离继续扩大，或该标的出现事件风险。',
       invalidation: '偏离回到 2pp 以内。',
       risk: '再平衡会产生交易成本；A 股还有 T+1 与整手约束。',
-      impact: `调整 ${Math.abs(worst.delta).toFixed(1)}pp 回到目标区间。`,
+      impact: `调整 ${Math.abs(worst.delta).toFixed(1)}pp 回到目标区间；可执行估算：${orderText}；净现金${plan.netCash >= 0 ? '流出' : '流入'} ${Math.abs(plan.netCash).toFixed(0)}，预计费用 ${plan.estimatedFees.toFixed(0)}。`,
       severity: 'low',
       ruleId: 'R-DRIFT-5',
     });

@@ -19,7 +19,9 @@ export type WorkspaceKind =
   | 'plan'
   | 'review'
   | 'nav'
-  | 'alert-event';
+  | 'alert-event'
+  | 'corporate-action'
+  | 'audit';
 
 export interface WorkspaceItem<T = unknown> {
   kind: WorkspaceKind;
@@ -206,17 +208,43 @@ export interface WorkspaceBackup {
   exportedAt: string;
   note: string;
   items: WorkspaceItem[];
+  /** 32 位 FNV-1a，防止文件被截断或手改后静默恢复。 */
+  checksum?: string;
+  checksumAlgo?: 'fnv1a-32';
+}
+
+export function backupChecksum(items: WorkspaceItem[]): string {
+  const text = JSON.stringify(items.map((i) => [i.kind, i.id, i.payload, i.updatedAt]));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** 旧版备份无 checksum 时只警告不阻断；有 checksum 时必须一致。 */
+export function verifyBackup(backup: { version?: number; items?: WorkspaceItem[]; checksum?: string }): { ok: boolean; reason?: string } {
+  if (!Array.isArray(backup.items)) return { ok: false, reason: '文件缺少 items 数组' };
+  if (backup.version && backup.version !== 1) return { ok: false, reason: `不支持的备份版本 ${backup.version}` };
+  if (backup.checksum && backup.checksum !== backupChecksum(backup.items)) {
+    return { ok: false, reason: '校验和不匹配：文件可能被改动或截断' };
+  }
+  return { ok: true };
 }
 
 export async function exportWorkspace(): Promise<WorkspaceBackup> {
   if (await ensureServer()) {
     try {
       const data = await request<{ items: WorkspaceItem[] }>('');
+      const items = data.items ?? [];
       return {
         version: 1,
         exportedAt: new Date().toISOString(),
         note: workspaceStorageNote(),
-        items: data.items ?? [],
+        items,
+        checksum: backupChecksum(items),
+        checksumAlgo: 'fnv1a-32',
       };
     } catch {
       serverAvailable = false;
@@ -229,7 +257,7 @@ export async function exportWorkspace(): Promise<WorkspaceBackup> {
       items.push({ kind: kind as WorkspaceKind, id, payload: row.payload, updatedAt: row.updatedAt });
     }
   }
-  return { version: 1, exportedAt: new Date().toISOString(), note: workspaceStorageNote(), items };
+  return { version: 1, exportedAt: new Date().toISOString(), note: workspaceStorageNote(), items, checksum: backupChecksum(items), checksumAlgo: 'fnv1a-32' };
 }
 
 export async function importWorkspace(items: WorkspaceItem[], replace = false): Promise<{ written: number; rejected: string[] }> {

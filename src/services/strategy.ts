@@ -9,7 +9,8 @@ import type { Market } from '../stores/useAppStore';
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
 
 // ─── 候选池标的 → 所属产业（用于匹配板块资金流） ───
-const SYMBOL_INDUSTRY: Record<string, string> = {
+/** 手工静态标签，只覆盖少量常见标的；缺失必须标缺，不能据此推断全市场行业。 */
+export const SYMBOL_INDUSTRY: Record<string, string> = {
   // A股
   '600519': '白酒', '000858': '白酒', '000568': '白酒', '600809': '白酒',
   '300750': '电池', '300014': '电池',

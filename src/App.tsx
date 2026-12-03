@@ -11,6 +11,9 @@ import { useCatalog, useHealth } from './core/data/hooks';
 import { dbService } from './services/storage/indexedDB';
 import { useProfileStore } from './stores/useProfileStore';
 import { useMessageStore } from './stores/useMessageStore';
+import { usePortfolioStore } from './stores/usePortfolioStore';
+import { useAlertStore } from './stores/useAlertStore';
+import { useDecisionStore } from './stores/useDecisionStore';
 import { startAlertPolling } from './stores/useAlertStore';
 import { TodayPage } from './modules/today/TodayPage';
 import { UiScaleControl } from './shared/components/UiScaleControl';
@@ -18,6 +21,7 @@ import { MessageCenter } from './shared/components/MessageCenter';
 import { MessageDrawer } from './shared/components/MessageDrawer';
 import { GlobalAiContext } from './shared/components/GlobalAiContext';
 import { GlobalEvidenceDrawer } from './shared/components/GlobalEvidenceDrawer';
+import { DataHealthBar } from './shared/components/DataHealthBar';
 import { useEvidenceStore } from './stores/useEvidenceStore';
 import { Button, Pill, inputCls } from './shared/ui';
 
@@ -49,26 +53,93 @@ function PageFallback() {
   );
 }
 
+interface SearchResult {
+  key: string;
+  kind: '序列' | '持仓' | '观察' | '决策';
+  label: string;
+  detail: string;
+  symbol?: string;
+  route: { page: 'market' | 'portfolio'; symbol?: string; portfolioTab?: 'positions' | 'journal' };
+}
+
 function GlobalSearch() {
   const navigate = useAppStore((s) => s.navigate);
   const catalog = useCatalog();
+  const positions = usePortfolioStore((s) => s.positions);
+  const alerts = useAlertStore((s) => s.alerts);
+  const decisions = useDecisionStore((s) => s.entries);
+  const loadPositions = usePortfolioStore((s) => s.loadPositions);
+  const loadAlerts = useAlertStore((s) => s.loadAlerts);
+  const loadDecisions = useDecisionStore((s) => s.load);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
 
-  const results = useMemo(() => {
+  useEffect(() => {
+    void loadPositions();
+    void loadAlerts();
+    void loadDecisions();
+  }, [loadPositions, loadAlerts, loadDecisions]);
+
+  const results = useMemo<SearchResult[]>(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return (catalog.data?.sources ?? [])
-      .filter((d) => d.id.toLowerCase().includes(q) || d.label.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [catalog.data, query]);
+    const hit = (...fields: Array<string | null | undefined>) => fields.some((f) => (f ?? '').toLowerCase().includes(q));
+    const out: SearchResult[] = [];
+    for (const d of catalog.data?.sources ?? []) {
+      if (hit(d.id, d.label)) {
+        out.push({
+          key: `series:${d.id}`,
+          kind: '序列',
+          label: d.label,
+          detail: `${d.id} · ${d.source}`,
+          symbol: d.id,
+          route: { page: 'market', symbol: d.id },
+        });
+      }
+    }
+    for (const p of positions) {
+      if (hit(p.symbol, p.name)) {
+        out.push({
+          key: `position:${p.id}`,
+          kind: '持仓',
+          label: `${p.name || p.symbol} · ${p.quantity} 股`,
+          detail: `${p.symbol} · ${p.market} · 成本 ${p.avgCost}`,
+          symbol: p.symbol,
+          route: { page: 'portfolio', portfolioTab: 'positions' },
+        });
+      }
+    }
+    for (const a of alerts) {
+      if (hit(a.symbol, a.message, a.group)) {
+        out.push({
+          key: `alert:${a.id}`,
+          kind: '观察',
+          label: `${a.symbol} · ${a.message}`,
+          detail: `阈值 ${a.targetValue}${a.group ? ` · ${a.group}` : ''}`,
+          symbol: a.symbol,
+          route: { page: 'market', symbol: a.symbol },
+        });
+      }
+    }
+    for (const d of decisions) {
+      if (hit(d.title, d.object, d.action)) {
+        out.push({
+          key: `decision:${d.id}`,
+          kind: '决策',
+          label: d.title,
+          detail: `${d.object} · ${d.status} · ${d.createdAt.slice(0, 10)}`,
+          route: { page: 'portfolio', portfolioTab: 'journal' },
+        });
+      }
+    }
+    const order: SearchResult['kind'][] = ['持仓', '观察', '决策', '序列'];
+    return out.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).slice(0, 12);
+  }, [catalog.data, decisions, alerts, positions, query]);
 
-  function go(value: string) {
-    const text = value.trim();
-    if (!text) return;
+  function go(r: SearchResult) {
     setOpen(false);
     setQuery('');
-    navigate({ page: 'market', symbol: text });
+    navigate({ page: r.route.page, symbol: r.route.symbol, portfolioTab: r.route.portfolioTab } as Parameters<typeof navigate>[0]);
   }
 
   return (
@@ -79,22 +150,29 @@ function GlobalSearch() {
         onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => { if (e.key === 'Enter') go(query); }}
-        placeholder="搜索代码或序列 id，Enter 打开标的详情"
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          const first = results[0];
+          if (first) go(first);
+        }}
+        placeholder="搜索持仓 / 观察 / 决策 / 序列"
         aria-label="全局搜索"
       />
       {open && results.length > 0 && (
         <div className="absolute left-0 right-0 top-9 z-[70] max-h-[22rem] overflow-y-auto rounded border border-[#2a3040] bg-[#0f1118] shadow-2xl">
           {results.map((r) => (
             <button
-              key={r.id}
+              key={r.key}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => go(r.id)}
+              onClick={() => go(r)}
               className="block w-full border-b border-[#151823] px-2.5 py-2 text-left last:border-0 hover:bg-[rgba(64,120,255,0.08)]"
             >
-              <div className="text-[0.8125rem] text-[#d8dce6]">{r.label}</div>
-              <div className="font-mono text-[0.75rem] text-[#6b7180]">{r.id} · {r.source}</div>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 rounded bg-[rgba(64,120,255,0.16)] px-1.5 py-0.5 text-[0.75rem] text-[#8fb0ff]">{r.kind}</span>
+                <span className="truncate text-[0.8125rem] text-[#d8dce6]">{r.label}</span>
+              </div>
+              <div className="font-mono text-[0.75rem] text-[#6b7180]">{r.detail}</div>
             </button>
           ))}
         </div>
@@ -225,6 +303,7 @@ export const App = memo(function App() {
           </div>
         </div>
       </header>
+      <DataHealthBar />
 
       <main className="flex-1">
         <Suspense fallback={<PageFallback />}>

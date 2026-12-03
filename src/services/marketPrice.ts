@@ -97,16 +97,25 @@ export function normalizeAsOf(value: unknown): string | null {
   return text.replace('T', ' ').replace('Z', '').slice(0, 19);
 }
 
-function parseDay(asOf: string | null): number | null {
-  if (!asOf) return null;
-  const ms = Date.parse(`${asOf.slice(0, 10)}T00:00:00Z`);
+/** 快照新鲜度上限：上游快照 TTL 最长 120s，加前端缓存与时钟偏差，3 分钟后不用于决策。 */
+const SNAPSHOT_MAX_AGE_MS = 3 * 60_000;
+/** 日线新鲜度上限：约 1 个交易日；跨周末最多 3 个自然日，超过则不用于决策。 */
+const SERIES_MAX_AGE_MS = 3 * DAY;
+
+function parseStamp(asOf: string | null): number | null {
+  if (!asOf || !asOf.trim()) return null;
+  const text = asOf.trim();
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(text)
+    ? `${text}T00:00:00`
+    : text.replace(' ', 'T').replace('Z', '');
+  const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : null;
 }
 
-function isStale(asOf: string | null, maxDays: number, now = Date.now()): boolean {
-  const day = parseDay(asOf);
-  if (day == null) return true;
-  return Math.floor((now - day) / DAY) > maxDays;
+function isStale(asOf: string | null, maxAgeMs: number, now = Date.now()): boolean {
+  const stamp = parseStamp(asOf);
+  if (stamp == null) return true;
+  return now - stamp > maxAgeMs;
 }
 
 /** 用日线最后两个点构造行情；点数不足时明确缺失。 */
@@ -147,7 +156,7 @@ export function quoteFromSeries(
     currency: defaultCurrency(market),
     asOf: latest.date,
     source,
-    stale: isStale(latest.date, 5, now),
+    stale: isStale(latest.date, SERIES_MAX_AGE_MS, now),
     missing: prev ? [] : ['缺少上一交易日收盘，当日盈亏不可计算'],
     kind: 'series',
   };
@@ -177,7 +186,7 @@ export function quoteFromSnapshot(
     currency: defaultCurrency(market),
     asOf,
     source,
-    stale: isStale(asOf, 3, now),
+    stale: isStale(asOf, SNAPSHOT_MAX_AGE_MS, now),
     missing,
     kind: price == null ? 'missing' : 'snapshot',
   };

@@ -6,6 +6,7 @@
  */
 
 /** @typedef {{source:string, asOf:string|null, caliber?:string, stale?:boolean, degraded?:boolean, missing?:string[], note?:string}} Meta */
+/** fetchedAt 是响应生成时刻，不等于数据日期 asOf；用于区分「数据旧」与「缓存旧」。 */
 
 /** @param {any} data @param {Meta} meta */
 export function envelope(data, meta) {
@@ -14,6 +15,7 @@ export function envelope(data, meta) {
     meta: {
       source: meta.source ?? 'unknown',
       asOf: meta.asOf ?? null,
+      fetchedAt: new Date().toISOString(),
       ...(meta.caliber ? { caliber: meta.caliber } : {}),
       ...(meta.stale ? { stale: true } : {}),
       ...(meta.degraded ? { degraded: true } : {}),

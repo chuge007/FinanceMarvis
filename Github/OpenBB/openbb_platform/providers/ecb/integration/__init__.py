@@ -1,1 +1,0 @@
-"""ECB integration tests."""

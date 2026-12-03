@@ -1,1 +1,0 @@
-"""Charting integration test suite."""

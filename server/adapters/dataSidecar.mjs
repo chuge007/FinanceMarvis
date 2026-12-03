@@ -5,6 +5,7 @@
  * 调度器与健康条会显示「缺」，绝不用模拟值顶替（README 数据可信度分级）。
  */
 import { defineSeries } from './base.mjs'
+import { openDatabase } from '../data/db.mjs'
 
 /** 把侧车 {rows} 转成 {date,value} 数值点；过滤非法值，不用 0 顶替。 */
 function toPoints(rows, valueKey = 'value') {
@@ -12,6 +13,126 @@ function toPoints(rows, valueKey = 'value') {
   return rows
     .filter((r) => r?.date && Number.isFinite(Number(r[valueKey])))
     .map((r) => ({ date: String(r.date).slice(0, 10), value: Number(r[valueKey]) }))
+}
+
+/** SEC 侧车由 sidecar/data_main.py 调用 edgar.set_identity()，免用户提供 Key；按 SEC 要求标识本机研究用途。 */
+const FILING_FORMS = ['10-Q', '8-K', '10-K']
+const FILING_LOOKBACK_DAYS = 30
+
+let workspaceDbPromise = null
+
+/** scheduler 不传 db，这里按 dataDir 懒开一个只读连接读取用户 watchlist；失败即按未配置处理。 */
+async function watchlistRows(ctx) {
+  if (ctx?.db?.listWorkspace) {
+    try { return ctx.db.listWorkspace('watchlist') } catch { return [] }
+  }
+  const dataDir = ctx?.config?.dataDir
+  if (!dataDir) return []
+  if (!workspaceDbPromise) {
+    workspaceDbPromise = openDatabase({ dataDir, log: ctx?.log ?? (() => {}) }).catch(() => null)
+  }
+  const db = await workspaceDbPromise
+  try { return db?.listWorkspace?.('watchlist') ?? [] } catch { return [] }
+}
+
+/** 从工作区 watchlist 或服务配置读取真实美股标的；没有登记就返回空，不用 AAPL 占位。 */
+async function resolveUsSymbols(ctx) {
+  const out = []
+  const add = (raw) => {
+    const value = String(raw ?? '').trim().toUpperCase().replace(/^US[.:]/, '')
+    if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(value) && !out.includes(value)) out.push(value)
+  }
+  const config = ctx?.config ?? {}
+  for (const list of [config.watchlist, config.usSymbols, config.filingsSymbols, config.symbols?.us, config.universe?.us]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) add(typeof item === 'string' ? item : item?.symbol ?? item?.ticker)
+  }
+  for (const row of await watchlistRows(ctx)) {
+    const item = row?.payload ?? row
+    if (item?.enabled === false) continue
+    add(item?.symbol ?? item?.ticker)
+  }
+  return out
+}
+
+/** 13F 由机构报送，按 CIK 抓取；绝不拿股票 ticker 冒充机构。 */
+function resolveInstitutionCiks(ctx) {
+  const out = []
+  const add = (raw) => {
+    const value = String(raw ?? '').replace(/\D/g, '')
+    if (/^\d{1,10}$/.test(value) && !out.includes(value)) out.push(value)
+  }
+  const config = ctx?.config ?? {}
+  for (const list of [config.filings13fCiks, config.institutionCiks, config.institutions]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) add(typeof item === 'string' ? item : item?.cik ?? item?.CIK)
+  }
+  return out
+}
+
+/** 把侧车返回的 SEC 文件压成消息中心可用的结构化事件；缺字段直接丢弃，不填占位值。 */
+function filingEvents(rows, symbol, sinceDate) {
+  if (!Array.isArray(rows)) return []
+  const out = []
+  for (const row of rows) {
+    const form = String(row?.form ?? '').trim()
+    const filingDate = String(row?.filingDate ?? '').slice(0, 10)
+    const accessionNo = String(row?.accessionNo ?? row?.accession ?? '').trim()
+    if (!form || !/^\d{4}-\d{2}-\d{2}$/.test(filingDate) || !accessionNo) continue
+    if (sinceDate && filingDate < sinceDate) continue
+    out.push({
+      symbol,
+      form,
+      filingDate,
+      accessionNo,
+      reportDate: String(row?.reportDate ?? '').slice(0, 10) || null,
+    })
+  }
+  return out
+}
+
+/** 逐个标的抓 SEC 公告并按 filingDate 倒序去重；没有任何真实事件就返回 available:false。 */
+async function fetchFilingEvents(ctx, { symbols, method = 'edgar.filings', forms = FILING_FORMS, limit = 20, sinceDate = null }) {
+  if (!symbols.length) {
+    return { available: false, reason: '配置与工作区均无真实美股标的/CIK，未发起 SEC 抓取（不使用 AAPL 占位）' }
+  }
+  const seen = new Set()
+  const events = []
+  const errors = []
+  for (const symbol of symbols) {
+    try {
+      const res = await ctx.dataSidecar.call(method, { ticker: symbol, forms, limit })
+      if (!res.ok) {
+        errors.push(`${symbol}: ${res.error?.message ?? '抓取失败'}`)
+        continue
+      }
+      for (const event of filingEvents(res.result?.rows, symbol, sinceDate)) {
+        const key = `${symbol}:${event.accessionNo}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        events.push(event)
+      }
+    } catch (err) {
+      errors.push(`${symbol}: ${err?.message ?? err}`)
+    }
+  }
+  events.sort((a, b) => b.filingDate.localeCompare(a.filingDate) || a.symbol.localeCompare(b.symbol))
+  if (!events.length) {
+    return { available: false, reason: errors.length ? `SEC 未返回可用文件：${errors.join('；')}` : 'SEC 未返回可用文件' }
+  }
+  return {
+    available: true,
+    asOf: new Date().toISOString().slice(0, 10),
+    symbols,
+    events,
+    rows: events,
+    ...(errors.length ? { errors } : {}),
+    caliber: 'edgartools 经 SEC EDGAR 官方文件抓取；按 accessionNo 去重、按 filingDate 倒序；侧车已 set_identity，无需用户 Key',
+  }
+}
+
+function incrementalSince(days = FILING_LOOKBACK_DAYS) {
+  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
 }
 
 /** 历史库只存数值点：加密最新价用单点的「今日」序列承载，口径写在 caliber。 */
@@ -296,13 +417,36 @@ export const STRUCTURE_SNAPSHOTS = [
 export const SNAPSHOTS = [
   {
     id: 'us:filings',
-    label: 'SEC EDGAR 最新文件',
+    label: 'SEC EDGAR 最新文件（watchlist 标的）',
     source: 'sidecar-data',
     ttlSec: 21_600,
     async fetch(ctx) {
-      const res = await ctx.dataSidecar.call('edgar.filings', { ticker: 'AAPL', limit: 10 })
-      if (!res.ok) return { available: false, reason: res.error?.message ?? 'EDGAR 不可得' }
-      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [] }
+      const symbols = await resolveUsSymbols(ctx)
+      const result = await fetchFilingEvents(ctx, { symbols, limit: 10 })
+      if (!result.available) return { available: false, reason: result.reason }
+      return { available: true, asOf: result.asOf, rows: result.rows, symbols: result.symbols, caliber: result.caliber }
+    },
+  },
+  {
+    id: 'us:filing-events',
+    label: 'SEC 公告增量事件（10-Q / 8-K / 10-K）',
+    source: 'sidecar-data',
+    ttlSec: 3600,
+    async fetch(ctx) {
+      const symbols = await resolveUsSymbols(ctx)
+      const sinceDate = incrementalSince()
+      const result = await fetchFilingEvents(ctx, { symbols, limit: 20, sinceDate })
+      if (!result.available) return { available: false, reason: result.reason, sinceDate }
+      return {
+        available: true,
+        asOf: result.asOf,
+        sinceDate,
+        symbols: result.symbols,
+        events: result.events,
+        rows: result.rows,
+        ...(result.errors ? { errors: result.errors } : {}),
+        caliber: `近 ${FILING_LOOKBACK_DAYS} 天增量；${result.caliber}`,
+      }
     },
   },
   {
@@ -311,9 +455,31 @@ export const SNAPSHOTS = [
     source: 'sidecar-data',
     ttlSec: 21_600,
     async fetch(ctx) {
-      const res = await ctx.dataSidecar.call('yahooquery.fundamentals', { symbol: 'AAPL' })
-      if (!res.ok) return { available: false, reason: res.error?.message ?? 'yahooquery 不可得' }
-      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: [], value: res.result?.value ?? {}, caliber: res.result?.caliber }
+      const symbols = await resolveUsSymbols(ctx)
+      if (!symbols.length) return { available: false, reason: '配置与工作区均无真实美股标的，不使用 AAPL 占位' }
+      const out = []
+      const errors = []
+      for (const symbol of symbols) {
+        try {
+          const res = await ctx.dataSidecar.call('yahooquery.fundamentals', { symbol })
+          if (!res.ok) {
+            errors.push(`${symbol}: ${res.error?.message ?? '不可得'}`)
+            continue
+          }
+          out.push({ symbol, value: res.result?.value ?? {} })
+        } catch (err) {
+          errors.push(`${symbol}: ${err?.message ?? err}`)
+        }
+      }
+      if (!out.length) return { available: false, reason: `yahooquery 不可得：${errors.join('；')}` }
+      return {
+        available: true,
+        asOf: new Date().toISOString().slice(0, 10),
+        rows: [],
+        values: out,
+        ...(errors.length ? { errors } : {}),
+        caliber: 'yahooquery 一致预期；按 watchlist 标的逐个抓取',
+      }
     },
   },
   {
@@ -330,13 +496,21 @@ export const SNAPSHOTS = [
   },
   {
     id: 'us:filings-13f',
-    label: 'SEC EDGAR 13F 持仓文件',
+    label: 'SEC EDGAR 13F 持仓文件（按机构 CIK）',
     source: 'sidecar-data',
     ttlSec: 86_400,
     async fetch(ctx) {
-      const res = await ctx.dataSidecar.call('edgar.13f', { ticker: 'AAPL', limit: 20 })
-      if (!res.ok) return { available: false, reason: res.error?.message ?? '13F 不可得' }
-      return { available: true, asOf: new Date().toISOString().slice(0, 10), rows: res.result?.rows ?? [] }
+      const ciks = resolveInstitutionCiks(ctx)
+      const result = await fetchFilingEvents(ctx, { symbols: ciks, method: 'edgar.13f', forms: ['13F-HR'], limit: 20 })
+      if (!result.available) return { available: false, reason: result.reason }
+      return {
+        available: true,
+        asOf: result.asOf,
+        rows: result.rows,
+        ciks: result.symbols,
+        ...(result.errors ? { errors: result.errors } : {}),
+        caliber: '13F-HR 由机构报送，按配置的 CIK 抓取；股票 ticker 不代表机构，绝不猜测',
+      }
     },
   },
   {

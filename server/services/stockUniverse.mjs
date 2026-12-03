@@ -13,8 +13,27 @@ const DAY = 86_400
 const UNIVERSE_PREFIX = 'stock:universe:CN:'
 const BULK_PREFIX = 'stock:fin:bulk:'
 
-function universeKey(scope) {
-  return `${UNIVERSE_PREFIX}${scope === 'all' ? 'all' : 'hs300'}`;
+function universeKey(scope, day) {
+  const base = scope === 'all' ? 'all' : 'hs300';
+  return day ? `${UNIVERSE_PREFIX}${base}:${day}` : `${UNIVERSE_PREFIX}${base}`;
+}
+
+const FIN_FIELDS = [
+  'revenue', 'netProfit', 'roe', 'grossMargin', 'debtRatio',
+  'operatingCashFlow', 'revenueGrowth', 'profitGrowth',
+  'pe', 'pb', 'marketCap', 'statDate', 'pubDate',
+];
+
+/** asOf 之前最近 N 个季末，格式 YYYYMMDD，严格小于 asOf。 */
+export function reportDatesBefore(asOf, count = 8) {
+  const day = String(asOf).replace(/-/g, '');
+  if (!/^\d{8}$/.test(day)) return [];
+  const year = Number(day.slice(0, 4));
+  const ends = [];
+  for (let y = year - 3; y <= year; y += 1) {
+    for (const q of ['0331', '0630', '0930', '1231']) ends.push(`${y}${q}`);
+  }
+  return ends.filter((d) => d < day).sort().slice(-count);
 }
 
 function latestReportDate() {
@@ -39,20 +58,18 @@ export function createStockUniverse({ dataSidecar, db, log = () => {} } = {}) {
     return last;
   }
 
-  async function loadUniverse(scope = 'hs300') {
-    const key = universeKey(scope);
+  async function loadUniverse(scope = 'hs300', day) {
+    const targetDay = day || new Date().toISOString().slice(0, 10);
+    const key = universeKey(scope, day);
     const hit = db.getSnapshot?.(key);
     if (hit?.payload?.rows?.length && Date.now() / 1000 - Number(hit.updatedAt ?? 0) < DAY) {
       return hit.payload;
     }
-    const res = await sidecarCall('baostock.universe', {
-      day: new Date().toISOString().slice(0, 10),
-      scope,
-    }, 60_000, 3);
+    const res = await sidecarCall('baostock.universe', { day: targetDay, scope }, 60_000, 3);
     if (!res?.ok) throw new Error(res?.error?.message ?? 'Baostock 股票池不可用');
     const payload = {
       rows: res.result?.rows ?? [],
-      day: res.result?.day ?? new Date().toISOString().slice(0, 10),
+      day: res.result?.day ?? targetDay,
       source: res.result?.source ?? 'baostock',
       scope,
       fetchedAt: new Date().toISOString(),
@@ -81,12 +98,59 @@ export function createStockUniverse({ dataSidecar, db, log = () => {} } = {}) {
     return payload;
   }
 
-  async function fetch({ market = 'CN', scope = 'hs300' } = {}) {
-    const [universe, bulk] = await Promise.all([
-      loadUniverse(scope),
-      loadBulkFinancials(latestReportDate()),
-    ]);
-    const bySymbol = new Map(bulk.rows.map((row) => [String(row.symbol), row]));
+  /** 首次抓取即冻结：pit:fin 快照永久保留，不被「当前视图」覆盖。 */
+  async function loadPitBulk(reportDate) {
+    const key = `pit:fin:${reportDate}`;
+    const hit = db.getSnapshot?.(key);
+    if (hit?.payload?.rows?.length) return hit.payload;
+    const res = await sidecarCall('akshare.financials_bulk', { date: reportDate }, 120_000, 2);
+    if (!res?.ok) throw new Error(res?.error?.message ?? '批量财务不可用');
+    const payload = {
+      rows: res.result?.rows ?? [],
+      date: reportDate,
+      count: res.result?.count ?? 0,
+      fetchedAt: new Date().toISOString(),
+      caliber: 'first-observed PIT：首次抓取冻结，非公告当日原始版本',
+    };
+    if (!payload.rows.length) throw new Error('批量财务为空');
+    db.putSnapshot?.(key, payload, { ttl: 0, asOf: reportDate });
+    return payload;
+  }
+
+  async function fetch({ market = 'CN', scope = 'hs300', asOf } = {}) {
+    const pitDay = typeof asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null;
+    let universe;
+    let bulk;
+    let bySymbol;
+
+    if (pitDay) {
+      const periods = reportDatesBefore(pitDay, 8);
+      if (!periods.length) throw new Error('asOf 早于可用报告期，无法构成 PIT 截面');
+      const snapshots = await Promise.all(periods.map(loadPitBulk));
+      universe = await loadUniverse(scope, pitDay);
+      bySymbol = new Map();
+      for (const snap of snapshots) {
+        for (const raw of snap.rows) {
+          const symbol = String(raw.symbol ?? '');
+          const pub = String(raw.pubDate ?? '').slice(0, 10);
+          // 披露日晚于调仓日不可用；pubDate 缺失也按未披露处理，不用 statDate 代替。
+          if (!symbol || !/^\d{4}-\d{2}-\d{2}$/.test(pub) || pub > pitDay) continue;
+          const stat = String(raw.statDate ?? raw.asOf ?? snap.date);
+          const prev = bySymbol.get(symbol);
+          if (!prev || stat > String(prev.statDate ?? prev.asOf ?? '')) {
+            bySymbol.set(symbol, { ...raw, statDate: stat, pubDate: pub, asOf: stat });
+          }
+        }
+      }
+      const latest = [...bySymbol.values()].map((r) => String(r.statDate ?? '')).sort().at(-1) ?? null;
+      bulk = { date: latest, rows: [...bySymbol.values()] };
+    } else {
+      [universe, bulk] = await Promise.all([
+        loadUniverse(scope),
+        loadBulkFinancials(latestReportDate()),
+      ]);
+      bySymbol = new Map(bulk.rows.map((row) => [String(row.symbol), row]));
+    }
     let covered = 0;
 
     const rows = universe.rows.map((item) => {
@@ -120,6 +184,11 @@ export function createStockUniverse({ dataSidecar, db, log = () => {} } = {}) {
         };
       }
       covered += 1;
+      if (pitDay) {
+        const fields = {};
+        for (const key of FIN_FIELDS) fields[key] = fin?.[key] ?? null;
+        return { ...base, ...fields, name: item.name };
+      }
       return {
         ...base,
         ...fin,
@@ -139,6 +208,10 @@ export function createStockUniverse({ dataSidecar, db, log = () => {} } = {}) {
       asOf: universe.day,
       market,
       scope: universe.scope ?? scope,
+      ...(pitDay ? {
+        pitAsOf: pitDay,
+        caliber: 'first-observed PIT：按 pubDate <= asOf 选最新报告期；首次抓取冻结，非公告当日原始版本',
+      } : {}),
     };
   }
 

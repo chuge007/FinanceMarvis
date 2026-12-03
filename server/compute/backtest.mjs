@@ -58,6 +58,42 @@ function buildSignals(closes, fast, slow) {
   return held
 }
 
+/** 同一口径的净收益序列，供参数网格复用；信号始终后移一根 bar 成交。 */
+function netReturnsFor(closes, fast, slow, perSideCost) {
+  const signal = buildSignals(closes, fast, slow)
+  const held = signal.map((_, i) => (i === 0 ? 0 : signal[i - 1]))
+  const out = []
+  for (let j = 0; j < closes.length - 1; j += 1) {
+    const gross = held[j] === 1 && closes[j].close > 0 ? closes[j + 1].close / closes[j].close - 1 : 0
+    const cost = j > 0 && held[j] !== held[j - 1] ? perSideCost : 0
+    out.push(gross - cost)
+  }
+  return out
+}
+
+/** 参数敏感性：同一时间切分下扫描网格，识别参数高原，不把它冒充真样本外。 */
+function sensitivityGrid(closes, splitIndex, perSideCost, rfDaily) {
+  const rows = []
+  for (const fast of [5, 10, 20]) {
+    for (const slow of [20, 40, 60]) {
+      if (fast >= slow || closes.length < slow + 22) continue
+      const returns = netReturnsFor(closes, fast, slow, perSideCost)
+      const train = returns.slice(0, splitIndex)
+      const test = returns.slice(splitIndex)
+      if (train.length < 20 || test.length < 20) continue
+      const compound = (arr) => (arr.reduce((a, r) => a * (1 + r), 1) - 1) * 100
+      rows.push({
+        fast,
+        slow,
+        inSampleReturn: compound(train),
+        outOfSampleReturn: compound(test),
+        inSampleSharpe: metricsOf(train, rfDaily).sharpe,
+      })
+    }
+  }
+  return rows.sort((a, b) => (b.inSampleSharpe ?? -Infinity) - (a.inSampleSharpe ?? -Infinity))
+}
+
 /**
  * @param {Array<{date:string,value:number}>} points
  * @param {{fast:number,slow:number,rfDaily?:number,feeBps?:number,slippageBps?:number,trainRatio?:number}} opts
@@ -81,7 +117,10 @@ export function runMaCross(points, opts = {}) {
     }
   }
 
-  const held = buildSignals(closes, fast, slow)
+  const signal = buildSignals(closes, fast, slow)
+  // t 日收盘出信号，最早只能在 t+1 日收盘成交：把持仓整体后移一根 bar。
+  // 之前直接用 held[j] 吃 close[j]→close[j+1]，等于信号与成交同 bar，结果偏乐观。
+  const held = signal.map((_, i) => (i === 0 ? 0 : signal[i - 1]))
   const perSideCost = (feeBps + slippageBps) / 10000
   const grossReturns = []
   const netReturns = []
@@ -156,6 +195,13 @@ export function runMaCross(points, opts = {}) {
       splitDate: closes[Math.min(closes.length - 1, splitIndex)]?.date ?? null,
       inSample,
       outOfSample,
+      // 参数没有在 train 段上拟合，"outOfSample" 只是时间后段，不能当真样本外结论。
+      isTrueOutOfSample: false,
+      note: '后 30% 仅作时间切分观察；参数由用户手选，未做训练拟合，不能作为样本外验证。',
+    },
+    sensitivity: {
+      grid: sensitivityGrid(closes, splitIndex, perSideCost, rfDaily),
+      note: '参数网格用于观察结果是否依赖单组参数；排名按样本内 Sharpe，不代表未来收益。',
     },
     costs: {
       feeBps,
@@ -172,6 +218,8 @@ export function runMaCross(points, opts = {}) {
       benchmark: '同区间买入持有，未扣交易成本',
     },
     equity,
+    /** 全量逐笔用于导出；tradesLog 只为页面展示截断到最近 30 笔。 */
+    allTrades: tradeLog,
     tradesLog: tradeLog.slice(-30),
   }
 }

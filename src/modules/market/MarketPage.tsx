@@ -12,6 +12,7 @@ import { useMarketFacts } from '../../core/market/useMarketFacts';
 import { factChange, factValue, type Fact } from '../../core/market/facts';
 import { useRadar, useRefresh, useSnapshot } from '../../core/data/hooks';
 import { BAND_LABEL } from '../../core/domain';
+import { resolveSessionMode } from '../../core/market/session';
 import { CrossAssetTable } from '../../shared/components/CrossAssetTable';
 import { InstrumentDetail } from './InstrumentDetail';
 import { WatchlistPanel } from './WatchlistPanel';
@@ -110,6 +111,17 @@ export function MarketPage() {
       evidenceIds: facts.slice(0, 24).map((f) => f.def.id),
     });
   }, [route.symbol, route.marketView, facts, breadth, sectorFlow, margin, options, radar.data, setAiContext]);
+
+  /** 盘中每 60 秒重取快照与序列，盘前/盘后/周末不轮询。 */
+  useEffect(() => {
+    if (resolveSessionMode(market) !== 'intraday') return;
+    const refetchSnap = snap.refetch;
+    const timer = window.setInterval(() => {
+      void refetchSnap();
+      void queryClient.invalidateQueries({ queryKey: ['series'] });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [market, snap.refetch, queryClient]);
 
   if (route.symbol) {
     return (

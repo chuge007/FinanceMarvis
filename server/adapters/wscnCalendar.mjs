@@ -56,7 +56,7 @@ export const SNAPSHOTS = [
         .filter((e) => e.publicDate && e.title)
         .sort((a, b) => String(a.publicDate).localeCompare(String(b.publicDate)))
       if (!events.length) return { available: false, reason: 'WSCN 返回空事件列表' }
-      return { available: true, events, caliber: '华尔街见闻公开日历，仅未来 1-2 个月；预排项不替代实际值' }
+      return { available: true, events, caliber: '华尔街见闻公开日历，仅未来 1-2 个月；只有日期，无发布时刻与时区；预排项不替代实际值' }
     },
   },
 ]

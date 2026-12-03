@@ -1,5 +1,5 @@
 /**
- * 从 D:\FinanceMarvis\Github 下已下载的开源项目源码中抽取公开能力，
+ * 从 D:\FinanceMarvis\Github 与 Otherfinancialprojects 下已下载的开源项目源码中抽取公开能力，
  * 生成 src/core/data/projectCapabilities.generated.ts。
  *
  * 用法：node scripts/gen-project-capabilities.mjs
@@ -11,7 +11,10 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const GITHUB_DIR = path.join(ROOT, 'Github');
+const SOURCE_ROOTS = {
+  openbb: 'Otherfinancialprojects',
+};
+const sourceRootOf = (id) => SOURCE_ROOTS[id] || 'Github';
 const OUT = path.join(ROOT, 'src', 'core', 'data', 'projectCapabilities.generated.ts');
 const JSON_OUT = path.join(ROOT, 'public', 'data', 'project-capabilities.json');
 
@@ -88,7 +91,7 @@ function humanize(name) {
 }
 
 function extractCapabilities(project) {
-  const dir = path.join(GITHUB_DIR, project.dir);
+  const dir = path.join(ROOT, sourceRootOf(project.id), project.dir);
   if (!fs.existsSync(path.join(dir, '.git'))) return { cloned: false, capabilities: [], fileCount: 0 };
   const files = collectFiles(dir, project.id === 'ccxt' ? ['.py', '.js', '.ts'] : ['.py']);
   const names = new Map();
@@ -122,7 +125,7 @@ function extractCapabilities(project) {
             primaryFor: project.primaryFor,
             fallbackFor: project.fallbackFor,
             ui: project.status === 'catalog-only' || project.group === '工具框架' ? '全景 / 能力目录' : '全景 / 能力目录 · 业务页',
-            sourcePath: `Github/${project.dir}/${path.relative(dir, file).replace(/\\/g, '/')}`,
+            sourcePath: `${sourceRootOf(project.id)}/${project.dir}/${path.relative(dir, file).replace(/\\/g, '/')}`,
           });
         }
       }
@@ -139,7 +142,7 @@ for (const project of PROJECTS) {
     id: project.id,
     label: project.label,
     repo: project.repo,
-    dir: `Github/${project.dir}`,
+    dir: `${sourceRootOf(project.id)}/${project.dir}`,
     group: project.group,
     stability: project.stability,
     status: cloned ? project.status : 'catalog-only',
@@ -157,7 +160,7 @@ for (const project of PROJECTS) {
 
 const ts = `// 自动生成，请勿手改。生成命令：node scripts/gen-project-capabilities.mjs
 // 生成时间：${new Date().toISOString()}
-// 数据来源：D:\\FinanceMarvis\\Github 下 26 个开源项目的公开函数 / 类 / 导出。
+// 数据来源：D:\\FinanceMarvis\\Github 与 Otherfinancialprojects 下 26 个开源项目的公开函数 / 类 / 导出。
 // 全量能力清单在 public/data/project-capabilities.json，运行时按需加载，不进 JS bundle。
 
 export type CapabilityStatus = 'live' | 'backup' | 'key-required' | 'python-required' | 'catalog-only' | 'external-only';

@@ -16,6 +16,9 @@ interface RunSummary {
   winRate: number | null;
   metrics?: { maxDrawdown?: number; sharpe?: number };
   sample?: { in?: number; out?: number };
+  engine?: string;
+  modelVersion?: number;
+  trainRatio?: number;
 }
 
 const STATUS: Record<string, { label: string; tone: 'good' | 'warn' | 'neutral' }> = {
@@ -156,7 +159,10 @@ export function StrategyCenter({ market = 'CN' }: { market?: 'CN' | 'US' }) {
             <div>股票池：A 股全市场 / HS300，覆盖见选股面板</div>
             <div>财务：最新报告期批量报表，非历史 PIT</div>
             <div>实时：腾讯报价 + 1 分钟；5 分钟回落</div>
-            <div>最近复核：{latestRun ? latestRun.createdAt.slice(0, 16).replace('T', ' ') : '尚未运行回测'}</div>
+            <div>
+              最近复核：{latestRun ? latestRun.createdAt.slice(0, 16).replace('T', ' ') : '尚未运行回测'}
+              {latestRun?.engine ? ` · 引擎 ${latestRun.engine} v${latestRun.modelVersion ?? '—'} · 样本内 ${Math.round((latestRun.trainRatio ?? 0.7) * 100)}%` : ''}
+            </div>
           </div>
         </div>
 

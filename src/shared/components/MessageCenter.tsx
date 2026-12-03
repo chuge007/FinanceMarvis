@@ -3,7 +3,7 @@
  * 组件本身不渲染；只把结果推给消息 store，头部和抽屉共用同一份。
  */
 import { useEffect, useMemo } from 'react';
-import { useAlertStore } from '../../stores/useAlertStore';
+import { useAlertStore, useIntradayAnomalies } from '../../stores/useAlertStore';
 import { useAppStore } from '../../stores/useAppStore';
 import { useMessageStore, type MessageItem } from '../../stores/useMessageStore';
 import { useDecisionStore } from '../../stores/useDecisionStore';
@@ -82,6 +82,7 @@ export function MessageCenter() {
   const alerts = useAlertStore((s) => s.alerts);
   const loadAlerts = useAlertStore((s) => s.loadAlerts);
   const refreshTriggers = useAlertStore((s) => s.refreshTriggers);
+  const intraday = useIntradayAnomalies();
   const setItems = useMessageStore((s) => s.setItems);
   const decisions = useDecisionStore((s) => s.entries);
   const loadDecisions = useDecisionStore((s) => s.load);
@@ -157,6 +158,11 @@ export function MessageCenter() {
       /* 事实不足时不生成市场异常 */
     }
 
+    // 1b. 盘中异动：宽度急缩/扩散与板块资金突变，来自观察列表 store 的统一入口。
+    for (const item of intraday.items) {
+      out.push({ ...item, link: { page: 'market', view: 'structure' } });
+    }
+
     // 2. 个人触发：只显示已触发且启用中的观察项，携带触发快照。
     for (const alert of alerts.filter((a) => a.enabled && a.triggered)) {
       out.push({
@@ -214,7 +220,7 @@ export function MessageCenter() {
       })
       .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || String(b.asOf ?? '').localeCompare(String(a.asOf ?? '')))
       .slice(0, 20);
-  }, [alerts, asOf, breadth, byId, calendar, cot, health.data?.sources, market, options, sectorFlow]);
+  }, [alerts, asOf, breadth, byId, calendar, cot, health.data?.sources, intraday.items, market, options, sectorFlow]);
 
   useEffect(() => {
     setItems(items);

@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useDecisionStore } from '../../stores/useDecisionStore';
-import { computePositionSize } from '../../core/risk/positionSizing';
+import { computePositionSize, estimatePortfolioHeatPct } from '../../core/risk/positionSizing';
 import { useEvidenceStore } from '../../stores/useEvidenceStore';
 import type { PortfolioSummary, Position } from '../../stores/usePortfolioStore';
 import { Button, KeyValue, Panel, Pill, inputCls } from '../../shared/ui';
@@ -14,14 +14,21 @@ function num(v: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+const EMPTY_STOPS: Record<string, number | null> = {};
+
 export function PositionSizingPanel({
   positions,
   summary,
   maxLossPct,
+  currentHeatPct,
+  stopBySymbol = EMPTY_STOPS,
 }: {
   positions: Position[];
   summary: PortfolioSummary;
   maxLossPct: number | null;
+  /** 主代理可传入已算好的真实 heat；未传时按持仓止损价从 store 数据估算。 */
+  currentHeatPct?: number | null;
+  stopBySymbol?: Record<string, number | null | undefined>;
 }) {
   const addDecision = useDecisionStore((s) => s.add);
   const openEvidence = useEvidenceStore((s) => s.open);
@@ -30,11 +37,33 @@ export function PositionSizingPanel({
   const [stop, setStop] = useState('');
   const [atr, setAtr] = useState('');
   const [corr, setCorr] = useState('0');
-  const [saved, setSaved] = useState(false);
+  const [savedPlanId, setSavedPlanId] = useState<string | null>(null);
 
   const chosen = positions.find((p) => p.symbol.toLowerCase() === symbol.toLowerCase());
   const defaultLot = chosen?.market === 'CN' ? 100 : 1;
   const [lot, setLot] = useState(String(defaultLot));
+
+  const heat = useMemo(() => {
+    if (currentHeatPct != null && Number.isFinite(currentHeatPct)) {
+      return {
+        heatPct: currentHeatPct as number,
+        caliber: 'stop-risk' as const,
+        reason: null as string | null,
+        warnings: [] as string[],
+      };
+    }
+    return estimatePortfolioHeatPct({
+      positions: positions.map((p) => ({
+        symbol: p.symbol,
+        marketValue: p.marketValue,
+        currentPrice: p.currentPrice,
+        avgCost: p.avgCost,
+      })),
+      equity: summary.totalAssets,
+      maxLossPct,
+      stopBySymbol,
+    });
+  }, [currentHeatPct, positions, summary.totalAssets, maxLossPct, stopBySymbol]);
 
   const result = useMemo(() => computePositionSize({
     equity: summary.totalAssets,
@@ -43,22 +72,24 @@ export function PositionSizingPanel({
     stop: num(stop),
     atr: num(atr),
     correlationToPortfolio: num(corr),
-    currentHeatPct: null,
+    currentHeatPct: heat.heatPct,
     maxSinglePositionPct: 25,
     lotSize: num(lot) ?? 1,
-  }), [summary.totalAssets, maxLossPct, entry, stop, atr, corr, lot]);
+  }), [summary.totalAssets, maxLossPct, entry, stop, atr, corr, lot, heat.heatPct]);
 
   function selectPosition(p: Position) {
     setSymbol(p.symbol);
     setEntry(String(p.currentPrice));
     setStop((p.currentPrice * 0.95).toFixed(2));
     setLot(String(p.market === 'CN' ? 100 : 1));
-    setSaved(false);
+    setSavedPlanId(null);
   }
 
   async function record() {
     if (!result.ok || result.shares == null) return;
+    const planId = `plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     await addDecision({
+      planId,
       title: `${symbol} 仓位测算：${result.shares} 股`,
       object: symbol,
       action: `入场 ${entry} / 止损 ${stop} / 数量 ${result.shares} / 金额 ${result.notional?.toFixed(0)}`,
@@ -75,7 +106,7 @@ export function PositionSizingPanel({
       status: 'pending',
       reviewAt: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
     });
-    setSaved(true);
+    setSavedPlanId(planId);
   }
 
   return (
@@ -103,17 +134,29 @@ export function PositionSizingPanel({
         <KeyValue label="可执行股数" value={result.shares == null ? '—' : `${result.shares} 股`} tone={result.ok ? 'good' : 'warn'} />
         <KeyValue label="名义金额" value={result.notional == null ? '—' : result.notional.toFixed(0)} />
         <KeyValue label="单票权重" value={result.weightPct == null ? '—' : `${result.weightPct.toFixed(1)}%`} />
+        <KeyValue
+          label="组合热度"
+          value={heat.heatPct == null ? '不可得' : `${heat.heatPct.toFixed(2)}%`}
+          tone={heat.heatPct == null ? 'warn' : heat.heatPct > 6 ? 'bad' : 'good'}
+        />
       </div>
       <p className="mt-2 text-[0.75rem] leading-relaxed text-[#8b91a1]">{result.reason ?? result.formula}</p>
+      {heat.heatPct == null && (
+        <p className="mt-1 text-[0.75rem] leading-relaxed text-[#f7b267]">
+          组合热度不可得，未做热度检查。{heat.reason ?? '缺少持仓止损价，不能用浮亏或权重代替 heat。'}
+        </p>
+      )}
+      {heat.warnings.map((w) => <p key={w} className="mt-1 text-[0.75rem] leading-relaxed text-[#f7b267]">· {w}</p>)}
       {result.warnings.length > 0 && (
         <ul className="mt-1 space-y-0.5 text-[0.75rem] leading-relaxed text-[#f7b267]">
           {result.warnings.map((w) => <li key={w}>· {w}</li>)}
         </ul>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button tone="primary" disabled={!result.ok} onClick={() => void record()}>{saved ? '已写入决策日志' : '写入决策日志'}</Button>
+        <Button tone="primary" disabled={!result.ok} onClick={() => void record()}>{savedPlanId ? '已写入决策日志' : '写入决策日志'}</Button>
         <Button tone="ghost" onClick={() => openEvidence({ id: 'compute:position-sizing', label: '仓位测算依据', value: result.shares == null ? '—' : `${result.shares} 股`, source: 'compute', note: result.formula + (result.warnings.length ? '；警告：' + result.warnings.join('；') : '') })}>查看测算依据</Button>
         <span className="text-[0.75rem] text-[#6b7180]">写入后按 7 天到期进入「组合 → 复盘」。</span>
+        {savedPlanId && <code className="rounded bg-[#151823] px-1.5 py-0.5 font-mono text-[0.75rem] text-[#8fb0ff]">计划 ID {savedPlanId}</code>}
       </div>
     </Panel>
   );

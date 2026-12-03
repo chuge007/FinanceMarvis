@@ -35,6 +35,62 @@ export interface PositionSizeResult {
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
+export interface PortfolioHeatInput {
+  positions: Array<{ symbol: string; marketValue: number; currentPrice: number; avgCost?: number }>;
+  equity: number;
+  /** 画像的单笔最大亏损预算（%），只用于超限提示，不用于伪造止损价。 */
+  maxLossPct?: number | null;
+  /** 每笔持仓的止损价；持仓台账未存止损，缺失时明确返回不可得。 */
+  stopBySymbol?: Record<string, number | null | undefined>;
+}
+
+export interface PortfolioHeatResult {
+  heatPct: number | null;
+  caliber: 'stop-risk' | 'unavailable';
+  reason: string | null;
+  warnings: string[];
+}
+
+/**
+ * 组合热度 = 各持仓按现价到止损价的剩余风险占账户资产的百分比之和。
+ * 没有止损价时宁可返回 unavailable，也不拿浮亏或权重冒充 heat。
+ */
+export function estimatePortfolioHeatPct(input: PortfolioHeatInput): PortfolioHeatResult {
+  const base: PortfolioHeatResult = { heatPct: null, caliber: 'unavailable', reason: null, warnings: [] };
+  const equity = Number(input.equity);
+  if (!Number.isFinite(equity) || equity <= 0) {
+    return { ...base, reason: '账户资产不可得，无法计算组合热度。' };
+  }
+  if (!input.positions.length) {
+    return { ...base, heatPct: 0, caliber: 'stop-risk', reason: '当前无持仓，组合热度按 0 处理。' };
+  }
+
+  const missing: string[] = [];
+  let heatPct = 0;
+  for (const p of input.positions) {
+    const price = Number(p.currentPrice);
+    const stop = Number(input.stopBySymbol?.[p.symbol]);
+    const value = Number(p.marketValue);
+    if (!(price > 0) || !(stop > 0) || !(stop < price) || !Number.isFinite(value) || value <= 0) {
+      missing.push(p.symbol);
+      continue;
+    }
+    const riskPct = (value * ((price - stop) / price) / equity) * 100;
+    heatPct += riskPct;
+    const budget = Number(input.maxLossPct);
+    if (Number.isFinite(budget) && budget > 0 && riskPct > budget) {
+      base.warnings.push(`${p.symbol} 剩余止损风险 ${riskPct.toFixed(2)}% 超过画像单笔预算 ${budget.toFixed(2)}%。`);
+    }
+  }
+  if (missing.length) {
+    return {
+      ...base,
+      reason: `${missing.slice(0, 3).join('、')} 等 ${missing.length} 条持仓缺少有效止损价，组合热度不可得，未做热度检查。`,
+    };
+  }
+  return { ...base, heatPct, caliber: 'stop-risk', reason: null };
+}
+
 export function computePositionSize(input: PositionSizeInput): PositionSizeResult {
   const base: PositionSizeResult = {
     ok: false,

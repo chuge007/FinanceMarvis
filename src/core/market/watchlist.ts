@@ -13,7 +13,18 @@ export interface WatchCondition {
 export interface WatchQuote {
   price: number | null;
   changePct: number | null;
+  /** 当前成交量；没有成交量来源时必须为 null/undefined，不能填 0。 */
   volume?: number | null;
+  /** 近期均量，仅作为 volume_spike 在阈值未给出时的基准。 */
+  avgVolume?: number | null;
+  /** 指标条件所需的历史收盘序列（可选：已算好 rsi/ma 时可省略）。 */
+  closeSeries?: number[] | null;
+  /** 已计算好的指标值；由 refreshTriggers 从本地日线算出后传入。 */
+  rsi?: number | null;
+  maFast?: number | null;
+  maSlow?: number | null;
+  prevMaFast?: number | null;
+  prevMaSlow?: number | null;
   asOf: string | null;
   stale: boolean;
   missing?: string[];
@@ -98,17 +109,41 @@ export function evaluateWatchCondition(
       }
       hit = quote.changePct <= -Math.abs(alert.targetValue);
       break;
-    case 'volume_spike':
+    case 'volume_spike': {
       currentValue = quote.volume ?? null;
       if (currentValue == null) {
-        return { state: 'unknown', currentValue: null, reason: '缺成交量数据', asOf: quote.asOf, cooldownUntil: null };
+        return { state: 'unknown', currentValue: null, reason: '缺成交量数据，无法判断放量', asOf: quote.asOf, cooldownUntil: null };
       }
-      hit = currentValue >= alert.targetValue;
+      // 阈值优先；阈值未给出时用均量作基准，仍缺则诚实标不可评估。
+      const baseline = alert.targetValue > 0 ? alert.targetValue : quote.avgVolume ?? null;
+      if (baseline == null || !Number.isFinite(baseline)) {
+        return { state: 'unknown', currentValue, reason: '缺均量基准，无法判断放量', asOf: quote.asOf, cooldownUntil: null };
+      }
+      hit = currentValue >= baseline;
       break;
-    case 'ma_cross':
+    }
+    case 'ma_cross': {
+      const fast = quote.maFast;
+      const slow = quote.maSlow;
+      const prevFast = quote.prevMaFast;
+      const prevSlow = quote.prevMaSlow;
+      if ([fast, slow, prevFast, prevSlow].some((v) => v == null || !Number.isFinite(v as number))) {
+        return { state: 'unknown', currentValue: null, reason: '指标所需历史不足', asOf: quote.asOf, cooldownUntil: null };
+      }
+      currentValue = (fast as number) - (slow as number);
+      hit = (prevFast as number) <= (prevSlow as number) && (fast as number) > (slow as number);
+      break;
+    }
     case 'rsi_overbought':
-    case 'rsi_oversold':
-      return { state: 'unknown', currentValue, reason: '该条件需要指标计算，当前未接入', asOf: quote.asOf, cooldownUntil: null };
+    case 'rsi_oversold': {
+      const rsi = quote.rsi;
+      if (rsi == null || !Number.isFinite(rsi)) {
+        return { state: 'unknown', currentValue: null, reason: '指标所需历史不足', asOf: quote.asOf, cooldownUntil: null };
+      }
+      currentValue = rsi;
+      hit = alert.condition === 'rsi_overbought' ? rsi >= alert.targetValue : rsi <= alert.targetValue;
+      break;
+    }
     default:
       return { state: 'unknown', currentValue, reason: '未知条件', asOf: quote.asOf, cooldownUntil: null };
   }

@@ -33,11 +33,16 @@ export interface Position {
   currentPrice: number;
   market: PositionMarket;
   currency: string;
+  /** 手动录入的「换算到本位币 CNY」汇率；缺则跨币种合计标记为不可比。 */
+  fxToBase?: number | null;
   assetClass: AssetClass;
   sector?: string;
   thesis?: string;
   asOf?: string;
   targetWeight?: number;
+  /** 止损/止盈价：风控门禁与组合热度使用；缺省表示未设置，不写 0。 */
+  stopLoss?: number | null;
+  takeProfit?: number | null;
   source?: 'manual' | 'broker-readonly';
   createdAt: number;
   updatedAt: number;
@@ -70,6 +75,10 @@ export interface PortfolioSummary {
   dayPnLUnavailable: boolean;
   dayPnLUnavailableReason: string | null;
   winRateUnavailable: boolean;
+  /** 跨币种但未取得汇率：合计不可直接比较。 */
+  mixedCurrencyUnconverted: boolean;
+  fxMissingCurrencies: string[];
+  baseCurrency: string;
 }
 
 export interface PositionInput {
@@ -83,11 +92,16 @@ export interface PositionInput {
   priceMode?: PriceMode;
   market?: PositionMarket;
   currency?: string;
+  fxToBase?: number | null;
   assetClass?: AssetClass;
   sector?: string;
   thesis?: string;
   asOf?: string;
   targetWeight?: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  /** 来自券商只读同步的持仓与手工台账区分，避免把只读快照误当手工录入。 */
+  source?: 'manual' | 'broker-readonly';
 }
 
 export interface TradeRecord {
@@ -101,6 +115,8 @@ export interface TradeRecord {
   price: number;
   amount: number;
   fee: number;
+  /** 费用拆分（可选）：佣金、印花税、过户费；fee 为合计。 */
+  feeBreakdown?: { commission?: number; stampDuty?: number; transferFee?: number };
   timestamp: number;
   note?: string;
   planId?: string;
@@ -117,9 +133,22 @@ export interface TradeInput {
   quantity: number;
   price: number;
   fee?: number;
+  feeBreakdown?: { commission?: number; stampDuty?: number; transferFee?: number };
   timestamp?: number;
   note?: string;
   planId?: string;
+}
+
+export interface CorporateAction {
+  id: string;
+  symbol: string;
+  /** dividend=每股现金分红；split=拆股比例（新股/旧股，例如 2 表示 1 拆 2）。 */
+  type: 'dividend' | 'split';
+  date: string;
+  value: number;
+  note?: string;
+  createdAt: number;
+  schemaVersion: 1;
 }
 
 interface PortfolioState {
@@ -127,6 +156,7 @@ interface PortfolioState {
   cash: number;
   summary: PortfolioSummary;
   trades: TradeRecord[];
+  actions: CorporateAction[];
   nav: NavPoint[];
   loading: boolean;
   quotesLoading: boolean;
@@ -145,6 +175,7 @@ interface PortfolioState {
   replaceAll: (positions: PositionInput[], cash?: number) => Promise<void>;
   updatePrice: (symbol: string, price: number) => void;
   addTrade: (input: TradeInput) => Promise<TradeRecord>;
+  addCorporateAction: (input: Omit<CorporateAction, 'id' | 'createdAt' | 'schemaVersion'>) => Promise<void>;
   executeTrade: (trade: Omit<TradeRecord, 'id' | 'timestamp'>) => Promise<void>;
   loadTrades: () => Promise<void>;
   loadNav: () => Promise<void>;
@@ -186,6 +217,9 @@ function emptySummary(): PortfolioSummary {
     dayPnLUnavailable: true,
     dayPnLUnavailableReason: '没有持仓',
     winRateUnavailable: true,
+    mixedCurrencyUnconverted: false,
+    fxMissingCurrencies: [],
+    baseCurrency: 'CNY',
   };
 }
 
@@ -242,6 +276,8 @@ function recalc(positions: Position[], cash: number): { positions: Position[]; s
       manualPrice: p.manualPrice,
       priceMode: p.priceMode,
       quote: p.quote,
+      currency: p.currency,
+      fxToBase: p.fxToBase,
     })),
     cash,
   });
@@ -262,6 +298,9 @@ function recalc(positions: Position[], cash: number): { positions: Position[]; s
       dayPnLUnavailable: metrics.dayPnLUnavailable,
       dayPnLUnavailableReason: metrics.dayPnLUnavailableReason,
       winRateUnavailable: true,
+      mixedCurrencyUnconverted: metrics.mixedCurrencyUnconverted,
+      fxMissingCurrencies: metrics.fxMissingCurrencies,
+      baseCurrency: metrics.baseCurrency,
     },
   };
 }
@@ -283,11 +322,14 @@ function hydrate(payload: Partial<StoredPosition> & Record<string, unknown>, id:
     priceMode: payload.priceMode === 'manual' ? 'manual' : 'auto',
     market,
     currency: String(payload.currency ?? defaultCurrency(market)),
+    fxToBase: num(payload.fxToBase) ?? undefined,
     assetClass: (payload.assetClass as AssetClass) ?? 'stock',
     sector: typeof payload.sector === 'string' ? payload.sector : undefined,
     thesis: typeof payload.thesis === 'string' ? payload.thesis : undefined,
     asOf: typeof payload.asOf === 'string' ? payload.asOf : undefined,
     targetWeight: num(payload.targetWeight) ?? undefined,
+    stopLoss: num(payload.stopLoss) ?? null,
+    takeProfit: num(payload.takeProfit) ?? null,
     source: payload.source === 'broker-readonly' ? 'broker-readonly' : 'manual',
     createdAt,
     updatedAt,
@@ -307,16 +349,36 @@ function toPayload(p: Position): StoredPosition & { schemaVersion: 1 } {
     priceMode: p.priceMode,
     market: p.market,
     currency: p.currency,
+    fxToBase: p.fxToBase ?? undefined,
     assetClass: p.assetClass,
     sector: p.sector,
     thesis: p.thesis,
     asOf: p.asOf,
     targetWeight: p.targetWeight,
+    stopLoss: p.stopLoss ?? undefined,
+    takeProfit: p.takeProfit ?? undefined,
     source: p.source,
     createdAt: p.createdAt,
     updatedAt: Date.now(),
     schemaVersion: 1,
   };
+}
+
+/** 用户操作留痕：写工作区 audit 类型，备份时一并导出。失败不阻断主操作。 */
+export async function writeAudit(action: string, target?: string, detail?: string): Promise<void> {
+  try {
+    const id = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await putWorkspace('audit', id, {
+      id,
+      action,
+      target: target ?? null,
+      detail: detail ?? null,
+      at: Date.now(),
+      schemaVersion: 1,
+    });
+  } catch {
+    /* 审计写失败不能让持仓/交易主流程回滚 */
+  }
 }
 
 function sanitizeInput(input: PositionInput): { ok: true; value: Position } | { ok: false; reason: string } {
@@ -344,12 +406,15 @@ function sanitizeInput(input: PositionInput): { ok: true; value: Position } | { 
     priceMode,
     market,
     currency: input.currency?.trim() || defaultCurrency(market),
+    fxToBase: num(input.fxToBase) ?? undefined,
     assetClass: input.assetClass ?? 'stock',
     sector: input.sector?.trim() || undefined,
     thesis: input.thesis?.trim() || undefined,
     asOf: input.asOf || new Date().toISOString().slice(0, 10),
     targetWeight: Number.isFinite(Number(input.targetWeight)) ? Number(input.targetWeight) : undefined,
-    source: 'manual',
+    stopLoss: Number.isFinite(Number(input.stopLoss)) && Number(input.stopLoss) > 0 ? Number(input.stopLoss) : null,
+    takeProfit: Number.isFinite(Number(input.takeProfit)) && Number(input.takeProfit) > 0 ? Number(input.takeProfit) : null,
+    source: input.source === 'broker-readonly' ? 'broker-readonly' : 'manual',
     createdAt: now,
     updatedAt: now,
     schemaVersion: 1,
@@ -399,6 +464,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
   cash: 0,
   summary: emptySummary(),
   trades: [],
+  actions: [],
   nav: [],
   loading: false,
   quotesLoading: false,
@@ -410,9 +476,10 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
   loadPositions: async () => {
     set({ loading: true, error: null });
     try {
-      const [rows, prefs] = await Promise.all([
+      const [rows, prefs, actions] = await Promise.all([
         listWorkspace<StoredPosition & Record<string, unknown>>('position'),
         listWorkspace<{ value: number }>('preference'),
+        listWorkspace<CorporateAction>('corporate-action'),
       ]);
 
       let items = rows.map((row) => hydrate(row.payload, row.id, row.updatedAt));
@@ -461,6 +528,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
         positions: next.positions,
         cash: cashValue,
         summary: next.summary,
+        actions: actions.map((a) => a.payload).sort((a, b) => a.date.localeCompare(b.date)),
         loading: false,
         storageNote: workspaceStorageNote(),
       });
@@ -491,6 +559,14 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
         quotesError: null,
         quotesAsOf: dates[dates.length - 1] ?? null,
       });
+      // 逐日 NAV：每个交易日只记一次；只在行情属于当日或手工估值时记录，避免把旧价写成净值。
+      const today = new Date().toISOString().slice(0, 10);
+      const pricedToday = r.positions.every((p) =>
+        p.priceMode === 'manual'
+        || (p.quote?.kind !== 'missing' && (p.quote?.asOf ?? '').slice(0, 10) === today));
+      if (pricedToday && r.summary.totalAssets > 0 && !get().nav.some((n) => n.date === today)) {
+        void get().recordNav(today);
+      }
     } catch (err) {
       set({
         quotesLoading: false,
@@ -506,6 +582,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     const withMeta = { ...parsed.value, updatedAt: saved.updatedAt };
     const next = recalc([...get().positions, withMeta], get().cash);
     set({ positions: next.positions, summary: next.summary });
+    void writeAudit('position.add', parsed.value.symbol, `数量 ${parsed.value.quantity} · 成本 ${parsed.value.avgCost}`);
     void get().refreshQuotes();
   },
 
@@ -554,12 +631,19 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
 
     const added: Position[] = [];
     const rejected: string[] = [];
+    // 原实现直接拼接，重复导入同一份 CSV 会复制持仓；改为按标的跳过且不覆盖已有记录。
+    const existing = new Set(get().positions.map((p) => p.symbol.toUpperCase()));
     for (let i = 1; i < lines.length; i++) {
       const cells = splitCsvLine(lines[i]);
       const row: Record<string, string> = {};
       headers.forEach((h, idx) => {
         row[h] = cells[idx] ?? '';
       });
+      const symbolKey = (row.symbol || '').trim().toUpperCase();
+      if (existing.has(symbolKey)) {
+        rejected.push(`第 ${i + 1} 行 ${row.symbol || '(无代码)'}：台账已存在，跳过（不覆盖原记录）`);
+        continue;
+      }
       const parsed = sanitizeInput({
         symbol: row.symbol,
         name: row.name,
@@ -576,6 +660,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
         rejected.push(`第 ${i + 1} 行 ${row.symbol || '(无代码)'}：${parsed.reason}`);
         continue;
       }
+      existing.add(symbolKey);
       added.push(parsed.value);
     }
 
@@ -586,6 +671,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     const next = recalc([...get().positions, ...added], get().cash);
     set({ positions: next.positions, summary: next.summary });
     if (added.length) void get().refreshQuotes();
+    void writeAudit('position.importCsv', undefined, `新增 ${added.length} · 跳过 ${rejected.length}`);
     return { added: added.length, rejected };
   },
 
@@ -624,7 +710,15 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     if (!input.symbol?.trim()) throw new Error('缺少代码');
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('数量必须大于 0');
     if (!Number.isFinite(price) || price <= 0) throw new Error('价格必须大于 0');
-    const fee = Number.isFinite(Number(input.fee)) ? Math.max(0, Number(input.fee)) : 0;
+    // 填了费用拆分就以拆分为准；只填合计时沿用旧口径，避免破坏既有台账。
+    const parts = input.feeBreakdown;
+    const partsTotal = parts
+      ? ['commission', 'stampDuty', 'transferFee'].reduce((sum, key) => {
+          const v = Number((parts as Record<string, unknown>)[key]);
+          return sum + (Number.isFinite(v) ? Math.max(0, v) : 0);
+        }, 0)
+      : null;
+    const fee = partsTotal != null ? partsTotal : Number.isFinite(Number(input.fee)) ? Math.max(0, Number(input.fee)) : 0;
     const timestamp = Number.isFinite(Number(input.timestamp)) ? Number(input.timestamp) : Date.now();
     const symbol = input.symbol.trim();
     const position = get().positions.find((p) => p.symbol.toLowerCase() === symbol.toLowerCase());
@@ -681,6 +775,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
       price,
       amount: price * quantity,
       fee,
+      ...(parts ? { feeBreakdown: parts } : {}),
       timestamp,
       note: input.note,
       planId: input.planId,
@@ -689,10 +784,45 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     };
     await putWorkspace('trade', trade.id, trade);
     set({ trades: [trade, ...get().trades] });
+    void writeAudit('trade.add', symbol, `${trade.type} ${quantity} @ ${price}${trade.planId ? ` · ${trade.planId}` : ''}`);
     const next = recalc(nextPositions, get().cash);
     set({ positions: next.positions, summary: next.summary });
     void get().refreshQuotes();
     return trade;
+  },
+
+  addCorporateAction: async (input) => {
+    const symbol = input.symbol?.trim().toUpperCase();
+    const value = Number(input.value);
+    const date = input.date || new Date().toISOString().slice(0, 10);
+    if (!symbol) throw new Error('缺少标的');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('公司行动日期格式应为 YYYY-MM-DD');
+    if (!Number.isFinite(value) || value <= 0) throw new Error(input.type === 'split' ? '拆股比例必须大于 0' : '每股分红必须大于 0');
+    const position = get().positions.find((p) => p.symbol.toUpperCase() === symbol);
+    if (!position) throw new Error(`没有 ${symbol} 的持仓，无法应用公司行动`);
+
+    const updated: Position = input.type === 'split'
+      ? { ...position, quantity: position.quantity * value, avgCost: position.avgCost / value, updatedAt: Date.now() }
+      : { ...position, avgCost: Math.max(0.0001, position.avgCost - value), updatedAt: Date.now() };
+    const record: CorporateAction = {
+      id: `ca_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      symbol,
+      type: input.type,
+      date,
+      value,
+      note: input.note,
+      createdAt: Date.now(),
+      schemaVersion: 1,
+    };
+    await putWorkspace('corporate-action', record.id, record);
+    const saved = await putWorkspace('position', position.id, toPayload(updated), { expectedUpdatedAt: position.updatedAt });
+    const next = recalc(get().positions.map((p) => (p.id === position.id ? { ...updated, updatedAt: saved.updatedAt } : p)), get().cash);
+    set({
+      positions: next.positions,
+      summary: next.summary,
+      actions: [...get().actions, record].sort((a, b) => a.date.localeCompare(b.date)),
+    });
+    await writeAudit('corporate-action', symbol, `${input.type} ${value} @ ${date}`);
   },
 
   /** 兼容旧调用：只调整台账，不编造资金流。 */
